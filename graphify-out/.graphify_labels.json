@@ -1,0 +1,23 @@
+{
+  "0": "Repository Layout Management",
+  "1": "CLI Entry Point",
+  "2": "Module and Hook Loading",
+  "3": "User Interface Utilities",
+  "4": "UI Component Testing",
+  "5": "File Ignore Patterns",
+  "6": "CLI Command Testing",
+  "7": "Command Execution Testing",
+  "8": "Core Project Package",
+  "9": "Project Documentation",
+  "10": "State Application Logic",
+  "11": "Cleanup Command",
+  "12": "CLI Commands Package",
+  "13": "State Saving Logic",
+  "14": "Core Cleanup Logic",
+  "15": "Hardware Configuration",
+  "16": "System Hooks",
+  "17": "Core Module Initialization",
+  "18": "Package Management",
+  "19": "Service Layer Logic",
+  "20": "Tree Data Structures"
+}

@@ -1,3 +1,5 @@
+"""Tests for trued.core.ignores."""
+
 from __future__ import annotations
 
 from pathlib import Path

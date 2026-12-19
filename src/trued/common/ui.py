@@ -75,19 +75,23 @@ def confirm(question: str, *, default: bool = False) -> bool:
     warn(f"non-interactive session, answering 'no': {question}")
     return False
   suffix = "Y/n" if default else "y/N"
-  click.echo(
-    f"  {paint('?', 'cyan', stream=sys.stderr)} {question} {paint(f'[{suffix}]', 'dim', stream=sys.stderr)} ",
-    nl=False,
-    err=True,
-  )
-  try:
-    answer = input().strip().lower()
-  except (EOFError, KeyboardInterrupt):
-    click.echo(err=True)
-    return False
-  if not answer:
-    return default
-  return answer in {"y", "yes"}
+  while True:
+    click.echo(
+      f"  {paint('?', 'cyan', stream=sys.stderr)} {question} {paint(f'[{suffix}]', 'dim', stream=sys.stderr)} ",
+      nl=False,
+      err=True,
+    )
+    try:
+      answer = input().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+      click.echo(err=True)
+      return False
+    if not answer:
+      return default
+    if answer in {"y", "yes"}:
+      return True
+    if answer in {"n", "no"}:
+      return False
 
 
 def verify_sudo(reason: str | None = None) -> bool:

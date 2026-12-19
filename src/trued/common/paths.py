@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import pwd
 from pathlib import Path
+from typing import Self
 
 from trued import __app_name__
+from trued.common.context import ctx
 from trued.common.errors import RepoError, StateError
 from trued.common.runner import run
 from trued.common.ui import verify_sudo
@@ -13,13 +17,28 @@ STATE_DIR = Path("/var/lib") / __app_name__
 REPO_POINTER = STATE_DIR / "repo_path"
 
 
+def _target_home() -> Path:
+  """Return the target user's home directory (ctx.user > SUDO_USER > current)."""
+  if ctx.user:
+    try:
+      return Path(pwd.getpwnam(ctx.user).pw_dir)
+    except KeyError as exc:
+      raise RepoError(f"Unknown user: {ctx.user}") from exc
+  if (sudo_user := os.environ.get("SUDO_USER")) and sudo_user != "root":
+    try:
+      return Path(pwd.getpwnam(sudo_user).pw_dir)
+    except KeyError:
+      pass
+  return Path.home()
+
+
 class RepoLayout:
   """Singleton representing the resolved trued repository layout."""
 
-  _instance: RepoLayout | None = None
+  _instance: Self | None = None
   root: Path
 
-  def __new__(cls, root: Path | None = None) -> RepoLayout:
+  def __new__(cls, root: Path | None = None) -> Self:
     if cls._instance is None:
       if root is None:
         raise RepoError("RepoLayout has not been initialized with a root path.")
@@ -45,7 +64,7 @@ class RepoLayout:
 
   @property
   def home_dir(self) -> Path:
-    return self.root / "home"  # optional home dir for dotfiles syncing
+    return self.root / "home"  # required home dir for dotfiles syncing
 
   @property
   def modules_dir(self) -> Path:
@@ -55,29 +74,33 @@ class RepoLayout:
   def required_paths(self) -> tuple[Path, ...]:
     return (self.files_dir, self.home_dir, self.modules_dir)
 
-  def is_valid(self) -> bool:
-    return self.files_dir.is_dir() and self.modules_dir.is_dir()
-
   def missing(self) -> list[Path]:
     """Return any required repo entries that do not exist."""
-    return [p for p in self.required_paths if not p.exists()]
+    return [p for p in self.required_paths if not p.is_dir()]
+
+  def is_valid(self) -> bool:
+    return not self.missing()
 
   def repo_to_system(self, repo_path: Path) -> Path:
     """Map a path under repo/files/ or repo/home/ to its system/home path."""
-    resolved = repo_path.resolve()
-    if resolved.is_relative_to(self.home_dir.resolve()):
-      return Path.home() / resolved.relative_to(self.home_dir.resolve())
-    if resolved.is_relative_to(self.files_dir.resolve()):
-      return Path("/") / resolved.relative_to(self.files_dir.resolve())
+    abs_path = Path(os.path.abspath(repo_path))
+    home_dir = Path(os.path.abspath(self.home_dir))
+    files_dir = Path(os.path.abspath(self.files_dir))
+
+    if abs_path.is_relative_to(home_dir):
+      return _target_home() / abs_path.relative_to(home_dir)
+    if abs_path.is_relative_to(files_dir):
+      return Path("/") / abs_path.relative_to(files_dir)
     raise RepoError(f"path is not inside {self.files_dir} or {self.home_dir}: {repo_path}")
 
   def system_to_repo(self, system_path: Path) -> Path:
     """Map a home or system path to its mirror inside repo/home/ or repo/files/."""
-    resolved = system_path.resolve()
-    home = Path.home().resolve()
-    if resolved.is_relative_to(home):
-      return self.home_dir / resolved.relative_to(home)
-    return self.files_dir / resolved.relative_to("/")
+    abs_path = Path(os.path.abspath(system_path))
+    home = Path(os.path.abspath(_target_home()))
+
+    if abs_path.is_relative_to(home):
+      return self.home_dir / abs_path.relative_to(home)
+    return self.files_dir / abs_path.relative_to("/")
 
 
 def _validate_repo(repo: RepoLayout) -> RepoLayout:

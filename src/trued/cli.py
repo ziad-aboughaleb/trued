@@ -16,9 +16,10 @@ from trued.common.errors import TruedError
 @click.group(cls=ui.StyledGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", prog_name=__app_name__)
 @click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
-def cli(dry_run: bool) -> None:
+@click.option("-u", "--user", default=None, help="Target user for home/ dotfiles (overrides SUDO_USER).")
+def cli(dry_run: bool, user: str | None) -> None:
   """Minimal, strict, drift-aware declarative system and dotfile manager."""
-  ctx.configure(dry_run=dry_run)
+  ctx.configure(dry_run=dry_run, user=user)
 
 
 # Register subcommands:
