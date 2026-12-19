@@ -36,7 +36,7 @@ class RepoLayout:
 
   @property
   def required_paths(self) -> tuple[Path, ...]:
-    return (self.files_dir, self.modules_dir)
+    return (self.files_dir, self.home_dir, self.modules_dir)
 
   def is_valid(self) -> bool:
     return self.files_dir.is_dir() and self.modules_dir.is_dir()
