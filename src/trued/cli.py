@@ -7,6 +7,7 @@ import sys
 import click
 
 from trued import __app_name__, __version__
+from trued.commands.init import init
 from trued.common import ui
 from trued.common.context import ctx
 from trued.common.errors import TruedError
@@ -15,15 +16,14 @@ from trued.common.errors import TruedError
 @click.group(cls=ui.StyledGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(version=__version__, prog_name=__app_name__)
 @click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
-@click.option("-v", "--verbose", is_flag=True, help="Enable verbose output.")
-def cli(dry_run: bool, verbose: bool) -> None:
+def cli(dry_run: bool) -> None:
   """Minimal, strict, drift-aware declarative system and dotfile manager."""
-  ctx.configure(dry_run=dry_run, verbose=verbose)
+  ctx.configure(dry_run=dry_run)
 
 
 # Register subcommands:
 # from trued.commands import init, apply, status
-# cli.add_command(init.init)
+cli.add_command(init)
 
 
 def main() -> None:

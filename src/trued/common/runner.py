@@ -16,20 +16,18 @@ def run(
   cmd: Sequence[str],
   *,
   sudo: bool = False,
-  dry_run: bool | None = None,
   capture: bool = False,
   check: bool = True,
   cwd: Path | None = None,
   env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
   """Execute a command with optional sudo, dry-run logging, and error wrapping."""
-  effective_dry_run = ctx.dry_run if dry_run is None else dry_run
   full_cmd = list(cmd)
   if sudo and os.geteuid() != 0:
     full_cmd.insert(0, "sudo")
 
-  if effective_dry_run:
-    ui.step("run", " ".join(full_cmd), dry_run=True)
+  if ctx.dry_run:
+    ui.step("run", " ".join(full_cmd))
     return subprocess.CompletedProcess(full_cmd, 0, stdout="", stderr="")
 
   try:

@@ -9,6 +9,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from trued.common import ui
+from trued.common.context import ctx
+
+
+@pytest.fixture(autouse=True)
+def _reset_ctx() -> None:
+  ctx.reset()
 
 
 class _FakeTTY(io.StringIO):
@@ -44,7 +50,9 @@ def test_output_helpers(capsys: pytest.CaptureFixture[str]) -> None:
   ui.warn("careful")
   ui.error("boom")
   ui.step("copy", "/etc/fstab")
-  ui.step("copy", "/etc/fstab", dry_run=True)
+  ctx.configure(dry_run=True)
+  ui.step("copy", "/etc/fstab")
+  ctx.reset()
 
   captured = capsys.readouterr()
   assert "trued" in captured.out

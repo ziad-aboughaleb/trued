@@ -63,16 +63,7 @@ def test_run_dry_run_skips_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
 
   assert result.returncode == 0
   mock_run.assert_not_called()
-  mock_step.assert_called_once_with("run", "systemctl enable docker", dry_run=True)
-
-
-def test_run_dry_run_explicit_override(monkeypatch: pytest.MonkeyPatch) -> None:
-  mock_run = MagicMock(return_value=subprocess.CompletedProcess(["ls"], 0))
-  monkeypatch.setattr(subprocess, "run", mock_run)
-
-  ctx.configure(dry_run=True)
-  runner.run(["ls"], dry_run=False)
-  mock_run.assert_called_once()
+  mock_step.assert_called_once_with("run", "systemctl enable docker")
 
 
 def test_run_missing_command_raises_command_error(monkeypatch: pytest.MonkeyPatch) -> None:

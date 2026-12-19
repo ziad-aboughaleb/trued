@@ -63,8 +63,8 @@ def error(message: str) -> None:
   click.echo(f"  {paint('✗', 'red', stream=sys.stderr)} {message}", err=True)
 
 
-def step(verb: str, target: str, *, dry_run: bool | None = None) -> None:
-  if ctx.dry_run if dry_run is None else dry_run:
+def step(verb: str, target: str) -> None:
+  if ctx.dry_run:
     click.echo(f"  {paint('~', 'yellow')} {paint(verb.ljust(8), 'yellow')} {paint(target, 'dim')}")
   else:
     click.echo(f"  {paint('→', 'cyan')} {paint(verb.ljust(8), 'cyan')} {target}")
