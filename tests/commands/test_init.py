@@ -9,7 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from trued.cli import cli
-from trued.common import paths
+from trued.common import state
 from trued.common.context import ctx
 
 
@@ -24,7 +24,7 @@ def test_init_creates_required_dirs_and_saves_pointer(
 ) -> None:
   repo_root = tmp_path / "my-repo"
   mock_save = MagicMock()
-  monkeypatch.setattr(paths, "save_repo_path", mock_save)
+  monkeypatch.setattr(state, "save_repo_path", mock_save)
 
   result = CliRunner().invoke(cli, ["init", str(repo_root)])
 
@@ -41,7 +41,7 @@ def test_init_dry_run_makes_no_changes(
 ) -> None:
   repo_root = tmp_path / "my-repo"
   mock_save = MagicMock()
-  monkeypatch.setattr(paths, "save_repo_path", mock_save)
+  monkeypatch.setattr(state, "save_repo_path", mock_save)
 
   result = CliRunner().invoke(cli, ["--dry-run", "init", str(repo_root)])
 
@@ -58,7 +58,7 @@ def test_init_rejects_non_empty_dir(
   repo_root.mkdir()
   (repo_root / "random.txt").write_text("hi")
   mock_save = MagicMock()
-  monkeypatch.setattr(paths, "save_repo_path", mock_save)
+  monkeypatch.setattr(state, "save_repo_path", mock_save)
 
   result = CliRunner().invoke(cli, ["init", str(repo_root)])
 
@@ -75,7 +75,7 @@ def test_init_rejects_existing_valid_repo(
   for name in ("files", "modules", "home"):
     (repo_root / name).mkdir(parents=True)
   mock_save = MagicMock()
-  monkeypatch.setattr(paths, "save_repo_path", mock_save)
+  monkeypatch.setattr(state, "save_repo_path", mock_save)
 
   result = CliRunner().invoke(cli, ["init", str(repo_root)])
 

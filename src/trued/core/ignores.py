@@ -87,12 +87,13 @@ class IgnoreSet:
 
 
 def build_ignore_set(
+  layout: RepoLayout,
   *,
   units: Iterable[str] = (),
   user_units: Iterable[str] = (),
 ) -> IgnoreSet:
-  """Combine built-in patterns, RepoLayout().files_dir, and declared units."""
-  files_dir = RepoLayout().files_dir
+  """Combine built-in patterns, layout.files_dir, and declared units."""
+  files_dir = layout.files_dir
   if not files_dir.is_dir():
     raise RepoError(f"Missing files directory: {files_dir}")
 

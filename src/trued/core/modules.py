@@ -1,34 +1,14 @@
-"""Python module loading and aggregation (imports disabled)."""
+"""Python module loading and aggregation."""
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
 
 from trued.common.errors import RepoError
 from trued.common.paths import RepoLayout
-
-_SAFE_BUILTINS: dict[str, Any] = {
-  "bool": bool,
-  "dict": dict,
-  "enumerate": enumerate,
-  "frozenset": frozenset,
-  "int": int,
-  "len": len,
-  "list": list,
-  "range": range,
-  "set": set,
-  "sorted": sorted,
-  "str": str,
-  "tuple": tuple,
-  "zip": zip,
-}
-
-_FORBIDDEN_NAMES: frozenset[str] = frozenset({"__import__", "open", "exec", "eval", "compile"})
 
 Hook = Callable[[], None]
 ChangeHookMap = Mapping[str, Hook]
@@ -102,33 +82,8 @@ def _change_hook_map(raw: object, attr: str, path: Path) -> ChangeHookMap:
   return MappingProxyType(dict(raw))
 
 
-def _check_no_imports(source: str, path: Path) -> ast.Module:
-  try:
-    tree = ast.parse(source, filename=str(path))
-  except SyntaxError as exc:
-    raise RepoError(f"Syntax error in {path}: {exc}") from exc
-
-  for node in ast.walk(tree):
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-      raise RepoError(f"Imports are not allowed in {path} (line {node.lineno}).")
-    if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
-      raise RepoError(f"Forbidden builtin '{node.id}' in {path} (line {node.lineno}).")
-  return tree
-
-
-def load_module(path: Path) -> Module:
-  try:
-    source = path.read_text(encoding="utf-8")
-  except OSError as exc:
-    raise RepoError(f"Cannot read module {path}: {exc}") from exc
-
-  tree = _check_no_imports(source, path)
-  namespace: dict[str, Any] = {"__builtins__": _SAFE_BUILTINS}
-  try:
-    exec(compile(tree, filename=str(path), mode="exec"), namespace)
-  except Exception as exc:
-    raise RepoError(f"Failed to execute module {path}: {exc}") from exc
-
+def load_module(path: Path, namespace: Mapping[str, object]) -> Module:
+  """Build a Module from an already-evaluated module namespace."""
   return Module(
     name=path.stem,
     path=path,
@@ -140,13 +95,12 @@ def load_module(path: Path) -> Module:
   )
 
 
-def load_modules(repo: RepoLayout | None = None) -> ModuleSet:
-  layout = repo or RepoLayout()
+def list_module_paths(layout: RepoLayout) -> list[Path]:
+  """Return sorted module files in layout.modules_dir, or raise if empty."""
   if not layout.modules_dir.is_dir():
     raise RepoError(f"Missing modules directory: {layout.modules_dir}")
 
   paths = sorted(p for p in layout.modules_dir.glob("*.py") if not p.name.startswith("_"))
   if not paths:
     raise RepoError(f"Modules directory is empty: {layout.modules_dir}")
-
-  return ModuleSet(tuple(load_module(p) for p in paths))
+  return paths

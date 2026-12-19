@@ -1,4 +1,4 @@
-"""Initialize a new trued repository."""
+"""Init command: create new repository with required structure."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import click
 
-from trued.common import paths, ui
+from trued.common import paths, state, ui
 from trued.common.context import ctx
 from trued.common.errors import RepoError
 
@@ -30,7 +30,7 @@ def init(path: Path) -> None:
       directory.mkdir(parents=True, exist_ok=True)
 
   if not ctx.dry_run:
-    paths.save_repo_path(root)
+    state.save_repo_path(root)
     ui.ok(f"Initialized repository at {root}")
   else:
-    ui.step("save", str(paths.REPO_POINTER))
+    ui.step("save", str(state.REPO_POINTER))

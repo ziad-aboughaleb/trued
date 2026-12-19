@@ -10,7 +10,7 @@ import pytest
 from trued.common import paths
 from trued.common.context import ctx
 from trued.common.errors import RepoError
-from trued.common.paths import RepoLayout, find_repo, save_repo_path
+from trued.common.paths import RepoLayout
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +52,6 @@ def test_is_valid_and_missing(tmp_path: Path) -> None:
   assert layout.is_valid()
   assert layout.missing() == []
 
-  # Missing modules/ makes repo invalid
   (repo_root / "modules").rmdir()
   assert not layout.is_valid()
   assert layout.missing() == [repo_root / "modules"]
@@ -74,9 +73,15 @@ def test_target_home_prefers_ctx_user(monkeypatch: pytest.MonkeyPatch, tmp_path:
   assert paths._target_home() == fake_home
 
 
-def test_target_home_unknown_ctx_user_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_target_home_unknown_ctx_user_raises(
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
   ctx.configure(user="ghost")
-  monkeypatch.setattr(paths.pwd, "getpwnam", lambda user: (_ for _ in ()).throw(KeyError(user)))
+  monkeypatch.setattr(
+    paths.pwd,
+    "getpwnam",
+    lambda user: (_ for _ in ()).throw(KeyError(user)),
+  )
   with pytest.raises(RepoError, match="Unknown user: ghost"):
     paths._target_home()
 
@@ -88,6 +93,7 @@ def test_target_home_respects_sudo_user(monkeypatch: pytest.MonkeyPatch, tmp_pat
     pw_dir = str(fake_home)
 
   monkeypatch.setenv("SUDO_USER", "ziad")
+  ctx.reset()
   monkeypatch.setattr(paths.pwd, "getpwnam", lambda user: FakePw())
   assert paths._target_home() == fake_home
 
@@ -100,12 +106,10 @@ def test_repo_to_system_and_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
   layout = RepoLayout(root=repo_root)
 
-  # System files
   sys_file = layout.repo_to_system(repo_root / "files" / "etc" / "nginx.conf")
   assert sys_file == Path("/etc/nginx.conf")
   assert layout.system_to_repo(sys_file) == repo_root / "files" / "etc" / "nginx.conf"
 
-  # Home dotfiles
   dotfile = layout.repo_to_system(repo_root / "home" / ".bashrc")
   assert dotfile == fake_home / ".bashrc"
   assert layout.system_to_repo(dotfile) == repo_root / "home" / ".bashrc"
@@ -129,24 +133,3 @@ def test_repo_to_system_rejects_outside_path(tmp_path: Path) -> None:
   layout = RepoLayout(root=repo_root)
   with pytest.raises(RepoError, match="not inside"):
     layout.repo_to_system(tmp_path / "other.txt")
-
-
-def test_save_and_find_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  state_dir = tmp_path / "state"
-  pointer = state_dir / "repo_path"
-  monkeypatch.setattr(paths, "STATE_DIR", state_dir)
-  monkeypatch.setattr(paths, "REPO_POINTER", pointer)
-
-  repo_root = _make_repo(tmp_path / "repo")
-  save_repo_path(repo_root)
-  assert pointer.read_text(encoding="utf-8").strip() == str(repo_root.resolve())
-
-  RepoLayout.reset()
-  found = find_repo()
-  assert found.root == repo_root.resolve()
-
-
-def test_find_repo_raises_when_uninitialized(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  monkeypatch.setattr(paths, "REPO_POINTER", tmp_path / "missing_pointer")
-  with pytest.raises(RepoError, match="not initialized"):
-    find_repo()
