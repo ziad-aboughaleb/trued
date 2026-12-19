@@ -10,6 +10,7 @@ from typing import Literal, TextIO
 import click
 
 from trued import __app_name__
+from trued.common.context import ctx
 
 Style = Literal[
   "bold",
@@ -62,8 +63,8 @@ def error(message: str) -> None:
   click.echo(f"  {paint('✗', 'red', stream=sys.stderr)} {message}", err=True)
 
 
-def step(verb: str, target: str, *, dry_run: bool = False) -> None:
-  if dry_run:
+def step(verb: str, target: str, *, dry_run: bool | None = None) -> None:
+  if ctx.dry_run if dry_run is None else dry_run:
     click.echo(f"  {paint('~', 'yellow')} {paint(verb.ljust(8), 'yellow')} {paint(target, 'dim')}")
   else:
     click.echo(f"  {paint('→', 'cyan')} {paint(verb.ljust(8), 'cyan')} {target}")
@@ -104,6 +105,34 @@ def verify_sudo(reason: str | None = None) -> bool:
   except (FileNotFoundError, KeyboardInterrupt):
     click.echo(err=True)
     return False
+
+
+class StyledGroup(click.Group):
+  def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    pieces = self.collect_usage_pieces(ctx)
+    formatter.write(f"{paint('Usage:', 'cyan', stream=sys.stdout)} {ctx.command_path} {' '.join(pieces)}\n")
+
+  def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    opts = []
+    for param in self.get_params(ctx):
+      rv = param.get_help_record(ctx)
+      if rv is not None:
+        opts.append((paint(rv[0], "green", stream=sys.stdout), rv[1]))
+    if opts:
+      with formatter.section(paint("Options", "cyan", stream=sys.stdout)):
+        formatter.write_dl(opts)
+
+  def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    commands = []
+    for subcommand in self.list_commands(ctx):
+      cmd = self.get_command(ctx, subcommand)
+      if cmd is None or cmd.hidden:
+        continue
+      help_str = cmd.get_short_help_str(limit=formatter.width)
+      commands.append((paint(subcommand, "yellow", stream=sys.stdout), help_str))
+    if commands:
+      with formatter.section(paint("Commands", "cyan", stream=sys.stdout)):
+        formatter.write_dl(commands)
 
 
 if __name__ == "__main__":
