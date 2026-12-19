@@ -30,17 +30,18 @@ def test_run_executes_command(monkeypatch: pytest.MonkeyPatch) -> None:
     env=None,
     text=True,
     capture_output=True,
+    timeout=None,
     check=False,
   )
 
 
 def test_run_sudo_prepends_when_non_root(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr("os.geteuid", lambda: 1000)
-  mock_run = MagicMock(return_value=subprocess.CompletedProcess(["sudo", "ls"], 0))
+  mock_run = MagicMock(return_value=subprocess.CompletedProcess(["sudo", "--", "ls"], 0))
   monkeypatch.setattr(subprocess, "run", mock_run)
 
   runner.run(["ls"], sudo=True)
-  assert mock_run.call_args.args[0] == ["sudo", "ls"]
+  assert mock_run.call_args.args[0] == ["sudo", "--", "ls"]
 
 
 def test_run_sudo_skipped_when_root(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,21 +2,38 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from trued import __app_name__
 from trued.common.errors import RepoError, StateError
+from trued.common.runner import run
+from trued.common.ui import verify_sudo
 
 STATE_DIR = Path("/var/lib") / __app_name__
 REPO_POINTER = STATE_DIR / "repo_path"
 
 
-@dataclass(frozen=True)
 class RepoLayout:
-  """Directory and file layout for a repository."""
+  """Singleton representing the resolved trued repository layout."""
 
+  _instance: RepoLayout | None = None
   root: Path
+
+  def __new__(cls, root: Path | None = None) -> RepoLayout:
+    if cls._instance is None:
+      if root is None:
+        raise RepoError("RepoLayout has not been initialized with a root path.")
+      instance = super().__new__(cls)
+      instance.root = root.resolve()
+      cls._instance = instance
+    elif root is not None and root.resolve() != cls._instance.root:
+      cls._instance.root = root.resolve()
+    return cls._instance
+
+  @classmethod
+  def reset(cls) -> None:
+    """Clear the singleton instance (useful for tests)."""
+    cls._instance = None
 
   @property
   def manifest(self) -> Path:
@@ -77,8 +94,22 @@ def save_repo_path(root: Path) -> RepoLayout:
   try:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.chmod(0o755)
-    REPO_POINTER.write_text(str(repo.root) + "\n", encoding="utf-8")
+    REPO_POINTER.write_text(f"{repo.root}\n", encoding="utf-8")
     REPO_POINTER.chmod(0o644)
+  except PermissionError:
+    verify_sudo()
+    run(["mkdir", "-p", "-m", "755", str(STATE_DIR)], sudo=True)
+    run(
+      [
+        "sh",
+        "-c",
+        'printf "%s\\n" "$1" > "$2" && chmod 644 "$2"',
+        "_",
+        str(repo.root),
+        str(REPO_POINTER),
+      ],
+      sudo=True,
+    )
   except OSError as e:
     raise StateError(f"failed to save repo path to {REPO_POINTER}: {e}") from e
   return repo
