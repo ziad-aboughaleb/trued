@@ -9,6 +9,8 @@ from typing import Literal, TextIO
 
 import click
 
+from trued import __app_name__
+
 Style = Literal[
   "bold",
   "dim",
@@ -105,7 +107,7 @@ def verify_sudo(reason: str | None = None) -> bool:
 
 
 if __name__ == "__main__":
-  heading("trued")
+  heading(__app_name__)
   info("checking repository state")
   ok("/etc/pacman.conf")
   warn("missing optional hook")

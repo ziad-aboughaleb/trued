@@ -5,19 +5,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-STATE_DIR = Path("/var/lib/trued")
+from trued import __app_name__
+from trued.common.errors import RepoError, StateError
+
+STATE_DIR = Path("/var/lib") / __app_name__
 REPO_POINTER = STATE_DIR / "repo_path"
 
 
 @dataclass(frozen=True)
 class RepoLayout:
-  """Directory and file layout for a trued repository."""
+  """Directory and file layout for a repository."""
 
   root: Path
 
   @property
   def manifest(self) -> Path:
-    return self.root / "trued.toml"  # optional user configs
+    return self.root / f"{__app_name__}.toml"  # optional user configs
 
   @property
   def files_dir(self) -> Path:
@@ -49,7 +52,7 @@ class RepoLayout:
       return Path.home() / resolved.relative_to(self.home_dir.resolve())
     if resolved.is_relative_to(self.files_dir.resolve()):
       return Path("/") / resolved.relative_to(self.files_dir.resolve())
-    raise ValueError(f"path is not inside {self.files_dir} or {self.home_dir}: {repo_path}")
+    raise RepoError(f"path is not inside {self.files_dir} or {self.home_dir}: {repo_path}")
 
   def system_to_repo(self, system_path: Path) -> Path:
     """Map a home or system path to its mirror inside repo/home/ or repo/files/."""
@@ -61,20 +64,23 @@ class RepoLayout:
 
 
 def _validate_repo(repo: RepoLayout) -> RepoLayout:
-  """Raise FileNotFoundError if the repo is missing required entries."""
+  """Raise RepoError if the repo is missing required entries."""
   if not repo.is_valid():
     missing = ", ".join(str(p) for p in repo.missing())
-    raise FileNotFoundError(f"invalid trued repository at {repo.root} (missing: {missing})")
+    raise RepoError(f"invalid {__app_name__} repository at {repo.root} (missing: {missing})")
   return repo
 
 
 def save_repo_path(root: Path) -> RepoLayout:
-  """Validate and persist the repository path in /var/lib/trued (world-readable)."""
+  """Validate and persist the repository path in STATE_DIR (world-readable)."""
   repo = _validate_repo(RepoLayout(root=root.expanduser().resolve()))
-  STATE_DIR.mkdir(parents=True, exist_ok=True)
-  STATE_DIR.chmod(0o755)
-  REPO_POINTER.write_text(str(repo.root) + "\n", encoding="utf-8")
-  REPO_POINTER.chmod(0o644)
+  try:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.chmod(0o755)
+    REPO_POINTER.write_text(str(repo.root) + "\n", encoding="utf-8")
+    REPO_POINTER.chmod(0o644)
+  except OSError as e:
+    raise StateError(f"failed to save repo path to {REPO_POINTER}: {e}") from e
   return repo
 
 
@@ -85,5 +91,5 @@ def find_repo(root: Path | None = None) -> RepoLayout:
   elif REPO_POINTER.is_file() and (saved := REPO_POINTER.read_text(encoding="utf-8").strip()):
     repo = RepoLayout(root=Path(saved))
   else:
-    raise FileNotFoundError("trued is not initialized. Run 'trued init <path>' first.")
+    raise RepoError(f"{__app_name__} is not initialized. Run '{__app_name__} init <path>' first.")
   return _validate_repo(repo)
