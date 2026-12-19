@@ -8,6 +8,7 @@ import click
 
 from trued.common import paths, ui
 from trued.common.context import ctx
+from trued.common.errors import RepoError
 
 
 @click.command()
@@ -16,6 +17,12 @@ def init(path: Path) -> None:
   """Initialize a new trued repository at PATH."""
   root = path.expanduser().resolve()
   layout = paths.RepoLayout(root=root)
+
+  if root.exists():
+    if layout.is_valid():
+      raise RepoError(f"Repository already initialized at {root}")
+    if any(root.iterdir()):
+      raise RepoError(f"Directory is not empty: {root}")
 
   for directory in layout.required_paths:
     ui.step("mkdir", str(directory))
