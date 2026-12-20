@@ -9,8 +9,6 @@ from typing import Literal, TextIO
 
 import click
 
-from trued.common.context import ctx
-
 Style = Literal[
   "bold",
   "dim",
@@ -62,8 +60,8 @@ def error(message: str) -> None:
   click.echo(f"  {paint('✗', 'red', stream=sys.stderr)} {message}", err=True)
 
 
-def step(verb: str, target: str) -> None:
-  if ctx.dry_run:
+def step(verb: str, target: str, *, dry_run: bool = False) -> None:
+  if dry_run:
     click.echo(f"  {paint('~', 'yellow')} {paint(verb.ljust(8), 'yellow')} {paint(target, 'dim')}")
   else:
     click.echo(f"  {paint('→', 'cyan')} {paint(verb.ljust(8), 'cyan')} {target}")
@@ -149,9 +147,7 @@ if __name__ == "__main__":
   warn("missing optional hook")
   error("failed to read repository path")
 
-  ctx.configure(dry_run=True)
-  step("copy", "/etc/fstab")
-  ctx.reset()
+  step("copy", "/etc/fstab", dry_run=True)
   step("copy", "/etc/fstab")
 
   heading("help output")

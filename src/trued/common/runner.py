@@ -1,4 +1,4 @@
-"""Subprocess runner with dry-run, sudo, and error handling."""
+"""Subprocess runner with explicit dry-run, sudo, and error handling."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from trued.common import ui
-from trued.common.context import ctx
 from trued.common.errors import CommandError
 
 
@@ -17,6 +16,7 @@ def run(
   cmd: Sequence[str],
   *,
   sudo: bool = False,
+  dry_run: bool = False,
   capture: bool = False,
   check: bool = True,
   cwd: Path | None = None,
@@ -24,15 +24,15 @@ def run(
   timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
   """Execute a command with optional sudo, dry-run logging, and error wrapping."""
-  if not cmd:
+  if not cmd or not cmd[0]:
     raise CommandError("Cannot execute an empty command")
 
   full_cmd = list(cmd)
   if sudo and os.geteuid() != 0:
     full_cmd = ["sudo", "--", *full_cmd]
 
-  if ctx.dry_run:
-    ui.step("run", shlex.join(full_cmd))
+  if dry_run:
+    ui.step("run", shlex.join(full_cmd), dry_run=True)
     return subprocess.CompletedProcess(full_cmd, 0, stdout="", stderr="")
 
   try:
