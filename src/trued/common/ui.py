@@ -91,7 +91,7 @@ def confirm(question: str, *, default: bool = False) -> bool:
       return False
 
 
-class StyledGroup(click.Group):
+class _StyledHelpMixin:
   def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     pieces = self.collect_usage_pieces(ctx)
     formatter.write(f"{paint('Usage:', 'bold')} {ctx.command_path} {' '.join(pieces)}\n")
@@ -109,6 +109,22 @@ class StyledGroup(click.Group):
     if opts:
       with formatter.section(paint("Options", "bold")):
         formatter.write_dl(opts)
+
+
+class StyledCommand(_StyledHelpMixin, click.Command):
+  pass
+
+
+class StyledGroup(_StyledHelpMixin, click.Group):
+  command_class = StyledCommand
+
+  def add_command(self, cmd: click.Command, name: str | None = None) -> None:
+    if isinstance(cmd, click.Command) and not isinstance(cmd, _StyledHelpMixin):
+      cmd.__class__ = type(f"Styled{cmd.__class__.__name__}", (_StyledHelpMixin, cmd.__class__), {})
+    super().add_command(cmd, name=name)
+
+  def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    super().format_options(ctx, formatter)
     self.format_commands(ctx, formatter)
 
   def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
@@ -153,8 +169,3 @@ if __name__ == "__main__":
     ok("confirmed")
   else:
     warn("cancelled")
-
-  if verify_sudo("sudo required for system changes"):
-    ok("sudo verified")
-  else:
-    error("sudo authentication failed")

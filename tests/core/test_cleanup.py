@@ -266,9 +266,7 @@ def test_unlink_and_walk_os_errors_are_collected_and_isolated(tmp_path: Path, mo
   assert error_paths == {locked, root / "unreadable_dir"}
 
 
-def test_permission_denied_target_is_reported_without_aborting(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_permission_denied_target_is_reported_without_aborting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   root = tmp_path / "sysroot"
   home = root / "home"
   home.mkdir(parents=True)
@@ -301,9 +299,7 @@ def test_permission_denied_target_is_reported_without_aborting(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory write permissions")
-def test_read_only_directory_target_reports_permission_error(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_read_only_directory_target_reports_permission_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   root = tmp_path / "sysroot"
   home = root / "home"
   home.mkdir(parents=True)

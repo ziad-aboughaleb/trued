@@ -39,17 +39,15 @@ def _require_repo() -> paths.RepoLayout:
 
 @click.group(cls=ui.StyledGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", prog_name=__app_name__)
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
 @click.pass_context
-def cli(click_ctx: click.Context, dry_run: bool) -> None:
+def cli(click_ctx: click.Context) -> None:
   """Minimal, strict, drift-aware declarative system and dotfile manager."""
   click_ctx.ensure_object(dict)
-  click_ctx.obj["dry_run"] = dry_run
 
   if click_ctx.invoked_subcommand is None:
     return
 
-  if not dry_run and os.geteuid() != 0:
+  if os.geteuid() != 0:
     raise PrivilegeError("trued requires root privileges. Run with sudo.")
 
   if click_ctx.invoked_subcommand == "init":

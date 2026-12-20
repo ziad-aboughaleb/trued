@@ -27,9 +27,7 @@ class _FactsStub:
   is_laptop: bool = False
 
 
-def _make_layout(
-  root: Path, monkeypatch: pytest.MonkeyPatch, *, create_modules_dir: bool = True
-) -> paths.RepoLayout:
+def _make_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, create_modules_dir: bool = True) -> paths.RepoLayout:
   resolved = root.resolve()
   monkeypatch.setattr(
     pwd,
@@ -88,9 +86,7 @@ def test_globals_injection_and_deterministic_ordering(tmp_path: Path, monkeypatc
   assert first["POST_HOOKS"] == [(trued.__app_name__, trued.__version__, "alice", "zenbook", True)]
 
 
-def test_accepts_list_tuple_set_and_skips_none_or_unexported(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_accepts_list_tuple_set_and_skips_none_or_unexported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   layout = _make_layout(tmp_path / "repo", monkeypatch)
   (layout.modules_dir / "mix.py").write_text(
     "PACKAGES = ['pkg-a']\n"
@@ -131,9 +127,7 @@ def test_invalid_exported_container_types_raise_module_error(
     LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
 
 
-def test_syntax_and_runtime_errors_wrapped_in_module_error(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_syntax_and_runtime_errors_wrapped_in_module_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   layout = _make_layout(tmp_path / "repo", monkeypatch)
   (layout.modules_dir / "broken.py").write_text("def nope(:\n")
 

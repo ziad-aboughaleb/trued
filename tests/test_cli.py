@@ -104,7 +104,7 @@ def test_non_root_rejected_before_subcommand_execution(
   load_mock.assert_not_called()
 
 
-def test_non_root_init_rejected_without_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_non_root_init_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
   save_mock = MagicMock()
   monkeypatch.setattr(state, "save_repo_path", save_mock)
@@ -115,41 +115,6 @@ def test_non_root_init_rejected_without_dry_run(monkeypatch: pytest.MonkeyPatch)
   save_mock.assert_not_called()
 
 
-def test_non_root_dry_run_bypasses_privilege_for_init_and_probes(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  layout = _materialize_repo(tmp_path / "repo")
-  pointer = tmp_path / "pointer"
-  pointer.write_text(str(layout.root))
-  monkeypatch.setattr(state, "REPO_POINTER", pointer)
-  monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
-
-  target = tmp_path / "dry-init"
-  save_mock = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", save_mock)
-  res_init = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "init", str(target)])
-  assert res_init.exit_code == 0
-  assert not target.exists()
-  save_mock.assert_not_called()
-
-  captured = _register_probe_command(monkeypatch)
-  res_probe = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"])
-  assert res_probe.exit_code == 0
-  assert captured == [{"dry_run": True, "layout": layout}]
-
-
-def test_non_root_dry_run_still_enforces_repo_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing")
-  captured = _register_probe_command(monkeypatch)
-
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"], catch_exceptions=False)
-
-  assert captured == []
-
-
 def test_context_isolation_and_determinism_across_invocations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   layout = _materialize_repo(tmp_path / "repo")
   pointer = tmp_path / "pointer"
@@ -158,21 +123,18 @@ def test_context_isolation_and_determinism_across_invocations(tmp_path: Path, mo
   monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
 
   def mutator(ctx: click.Context) -> None:
-    ctx.obj["dry_run"] = "corrupted"
+    ctx.obj["layout"] = "corrupted"
     ctx.obj["injected"] = True
 
   captured = _register_probe_command(monkeypatch, side_effect=mutator)
 
   r1 = CliRunner().invoke(ROOT_GROUP, ["probe"])
   r2 = CliRunner().invoke(ROOT_GROUP, ["probe"])
-  r3 = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"])
 
   assert r1.exit_code == 0
   assert r2.exit_code == 0
-  assert r3.exit_code == 0
-  assert captured[0] == {"dry_run": False, "layout": layout}
-  assert captured[1] == {"dry_run": False, "layout": layout}
-  assert captured[2] == {"dry_run": True, "layout": layout}
+  assert captured[0] == {"layout": layout}
+  assert captured[1] == {"layout": layout}
 
 
 def test_repo_guard_failure_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

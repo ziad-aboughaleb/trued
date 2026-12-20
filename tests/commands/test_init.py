@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pwd
 from pathlib import Path
 from types import SimpleNamespace
@@ -197,9 +198,7 @@ def test_init_wraps_mkdir_oserror_in_repo_error(tmp_path: Path, monkeypatch: pyt
   assert not target.exists()
 
 
-def test_repeated_cli_runner_invocations_do_not_leak_context(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repeated_cli_runner_invocations_do_not_leak_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   _pointer, saved = _bind_state(monkeypatch, tmp_path)
   ok_mock = MagicMock()
   step_mock = MagicMock()
@@ -223,3 +222,40 @@ def test_repeated_cli_runner_invocations_do_not_leak_context(
   assert saved == [live_a.resolve(), live_b.resolve()]
   assert ok_mock.call_count == 2
   assert step_mock.call_count == 4 + 3 + 3
+
+
+def test_init_chowns_created_dirs_to_sudo_user_when_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _bind_state(monkeypatch, tmp_path)
+  chown_calls: list[tuple[Path, int, int]] = []
+
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
+  monkeypatch.setenv("SUDO_UID", "1000")
+  monkeypatch.setenv("SUDO_GID", "1000")
+  monkeypatch.setattr(os, "chown", lambda p, uid, gid: chown_calls.append((Path(p), uid, gid)))
+
+  target = tmp_path / "sudo_repo"
+  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
+
+  assert res.exit_code == 0
+  expected_paths = {target.resolve(), *(target.resolve() / d for d in ("files", "home", "modules"))}
+  assert {p for p, _, _ in chown_calls} == expected_paths
+  assert all(uid == 1000 and gid == 1000 for _, uid, gid in chown_calls)
+
+
+def test_init_skips_chown_when_non_root_or_missing_sudo_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _bind_state(monkeypatch, tmp_path)
+  chown_mock = MagicMock()
+  monkeypatch.setattr(os, "chown", chown_mock)
+
+  monkeypatch.setattr(os, "geteuid", lambda: 1000)
+  monkeypatch.setenv("SUDO_UID", "1000")
+  monkeypatch.setenv("SUDO_GID", "1000")
+  res1 = CliRunner().invoke(COMMAND, [str(tmp_path / "non_root")], obj={"dry_run": False})
+
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
+  monkeypatch.delenv("SUDO_UID", raising=False)
+  monkeypatch.delenv("SUDO_GID", raising=False)
+  res2 = CliRunner().invoke(COMMAND, [str(tmp_path / "no_env")], obj={"dry_run": False})
+
+  assert res1.exit_code == res2.exit_code == 0
+  chown_mock.assert_not_called()
