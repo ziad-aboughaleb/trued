@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 import pwd
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
 
-from trued import __app_name__
 from trued.common.errors import RepoError
 
 
@@ -25,38 +25,17 @@ def _default_user() -> str:
   return os.environ.get("SUDO_USER") or os.environ.get("USER", "")
 
 
+@dataclass(frozen=True)
 class RepoLayout:
-  """Singleton representing the resolved trued repository layout."""
+  """Immutable representation of the resolved trued repository layout."""
 
-  _instance: Self | None = None
-  user: str
   root: Path
-  home_path: Path
+  user: str = field(default_factory=_default_user)
+  home_path: Path = field(init=False)
 
-  def __new__(cls, root: Path | None = None, user: str | None = None) -> Self:
-    if cls._instance is None:
-      if root is None:
-        raise RepoError("RepoLayout has not been initialized with a root path")
-      cls._instance = super().__new__(cls)
-      cls._instance.root = root.expanduser().resolve()
-      cls._instance.user = user if user is not None else _default_user()
-      cls._instance.home_path = _target_home(cls._instance.user)
-    else:
-      if root is not None:
-        cls._instance.root = root.expanduser().resolve()
-      if user is not None:
-        cls._instance.user = user
-        cls._instance.home_path = _target_home(user)
-    return cls._instance
-
-  @classmethod
-  def reset(cls) -> None:
-    """Clear singleton instance (for tests)."""
-    cls._instance = None
-
-  @property
-  def manifest(self) -> Path:
-    return self.root / f"{__app_name__}.toml"
+  def __post_init__(self) -> None:
+    object.__setattr__(self, "root", self.root.expanduser().resolve())
+    object.__setattr__(self, "home_path", _target_home(self.user))
 
   @property
   def files_dir(self) -> Path:
@@ -111,6 +90,8 @@ class RepoLayout:
     """Map an absolute system or home path to its mirror inside the repo."""
     if not system_path.is_absolute() or ".." in system_path.parts:
       raise RepoError(f"Invalid system path: {system_path}")
+    if system_path in (Path("/"), self.home_path):
+      raise RepoError(f"Cannot map bare root or home directory: {system_path}")
     try:
       return self.home_dir / system_path.relative_to(self.home_path)
     except ValueError:
