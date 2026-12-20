@@ -186,7 +186,7 @@ def test_managed_files_and_symlinks_are_exact_matched_and_immutable(
     mp.setattr(
       paths.RepoLayout,
       "repo_to_system",
-      lambda self, p: Path("/") / p.relative_to(self.files_dir),
+      lambda self, p: (Path("/") / p.relative_to(self.files_dir), paths.PathMeta()),
     )
     rules = BUILD_PATTERNS(layout)
 

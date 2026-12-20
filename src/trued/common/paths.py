@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
@@ -14,6 +15,9 @@ from trued.common.errors import RepoError
 # Matches leading octal mode (3-4 digits) and/or "ns." prefixes in any order.
 _PREFIX_RE = re.compile(r"^(?P<prefixes>(?:(?:ns|[0-7]{3,4})\.)+)(?P<name>.+)$")
 _OCTAL_RE = re.compile(r"^[0-7]{3,4}$")
+
+DEFAULT_FILE_MODE = 0o644
+DEFAULT_DIR_MODE = 0o755
 
 
 def _target_home(user: str) -> Path:
@@ -54,6 +58,24 @@ def _parse_name(filename: str) -> tuple[str, PathMeta]:
       mode = int(token, 8)
 
   return match.group("name"), PathMeta(mode=mode, no_sync=no_sync)
+
+
+def _format_mode_prefix(system_path: Path) -> str:
+  """Return '{octal}.' prefix if system_path has non-default permissions, else ''."""
+  try:
+    st = system_path.lstat()
+  except OSError:
+    return ""
+
+  if stat.S_ISLNK(st.st_mode):
+    return ""
+
+  mode = stat.S_IMODE(st.st_mode)
+  default = DEFAULT_DIR_MODE if stat.S_ISDIR(st.st_mode) else DEFAULT_FILE_MODE
+  if mode == default:
+    return ""
+
+  return f"{mode:04o}." if mode > 0o777 else f"{mode:03o}."
 
 
 @dataclass(frozen=True)
@@ -121,12 +143,18 @@ class RepoLayout:
     raise RepoError(f"Path not inside {self.files_dir} or {self.home_dir}: {repo_path}")
 
   def system_to_repo(self, system_path: Path) -> Path:
-    """Map an absolute system or home path to its mirror inside the repo."""
+    """Map an absolute system or home path to its mirror inside the repo, preserving non-default permissions."""
     if not system_path.is_absolute() or ".." in system_path.parts:
       raise RepoError(f"Invalid system path: {system_path}")
     if system_path in (Path("/"), self.home_path):
       raise RepoError(f"Cannot map bare root or home directory: {system_path}")
+
+    prefix = _format_mode_prefix(system_path)
+    repo_name = f"{prefix}{system_path.name}"
+
     try:
-      return self.home_dir / system_path.relative_to(self.home_path)
+      rel = system_path.relative_to(self.home_path)
+      return self.home_dir / rel.with_name(repo_name)
     except ValueError:
-      return self.files_dir / system_path.relative_to("/")
+      rel = system_path.relative_to("/")
+      return self.files_dir / rel.with_name(repo_name)

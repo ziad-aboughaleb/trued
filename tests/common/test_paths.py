@@ -199,6 +199,52 @@ def test_system_to_repo_and_roundtrip_invariants(tmp_path: Path, monkeypatch: py
   assert layout.repo_to_system(repo_dot) == (sys_dot, META_CLS())
 
 
+def test_system_to_repo_preserves_non_default_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
+
+  # Default file mode (0644) -> no prefix
+  default_file = home / "default.conf"
+  default_file.write_text("x")
+  os.chmod(default_file, 0o644)
+  assert layout.system_to_repo(default_file) == layout.home_dir / "default.conf"
+
+  # Non-default file mode (0600) -> 3-digit prefix
+  secret_file = home / "secret.key"
+  secret_file.write_text("x")
+  os.chmod(secret_file, 0o600)
+  mapped_secret = layout.system_to_repo(secret_file)
+  assert mapped_secret == layout.home_dir / "600.secret.key"
+  assert layout.repo_to_system(mapped_secret) == (secret_file, META_CLS(mode=0o600))
+
+  # Special permission bit (1755) -> 4-digit prefix
+  sticky_dir = home / "sticky"
+  sticky_dir.mkdir()
+  os.chmod(sticky_dir, 0o1755)
+  mapped_sticky = layout.system_to_repo(sticky_dir)
+  assert mapped_sticky == layout.home_dir / "1755.sticky"
+  assert layout.repo_to_system(mapped_sticky) == (sticky_dir, META_CLS(mode=0o1755))
+
+  # Default dir mode (0755) -> no prefix
+  normal_dir = home / "normal"
+  normal_dir.mkdir()
+  os.chmod(normal_dir, 0o755)
+  assert layout.system_to_repo(normal_dir) == layout.home_dir / "normal"
+
+  # Symlink to a restricted file -> no prefix (uses lstat)
+  link = home / "link.key"
+  link.symlink_to(secret_file)
+  assert layout.system_to_repo(link) == layout.home_dir / "link.key"
+
+  # Dangling symlink -> no prefix
+  dangling = home / "dangling"
+  dangling.symlink_to(home / "does-not-exist")
+  assert layout.system_to_repo(dangling) == layout.home_dir / "dangling"
+
+
 @pytest.mark.parametrize(
   "bad_sys",
   [

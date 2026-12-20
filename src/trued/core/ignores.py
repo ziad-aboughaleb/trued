@@ -61,7 +61,8 @@ def build_ignore_patterns(layout: paths.RepoLayout) -> IgnoreRules:
   exact: set[str] = _pacman_managed_paths()
   for entry in files_dir.rglob("*"):
     if entry.is_file() or entry.is_symlink():
-      exact.add(layout.repo_to_system(entry).as_posix())
+      sys_path, _ = layout.repo_to_system(entry)
+      exact.add(sys_path.as_posix())
 
   return IgnoreRules(
     patterns=tuple(re.compile(p) for p in CRITICAL_PATTERNS),
