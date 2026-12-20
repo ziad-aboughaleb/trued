@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from typing import Literal, TextIO
 
@@ -90,22 +89,6 @@ def confirm(question: str, *, default: bool = False) -> bool:
       return True
     if answer in {"n", "no"}:
       return False
-
-
-def verify_sudo(reason: str | None = None) -> bool:
-  """Verify privileges via sudo password prompt, or return True if already root."""
-  if os.geteuid() == 0:
-    return True
-  if not sys.stdin.isatty():
-    warn("non-interactive session, cannot prompt for sudo")
-    return False
-  if reason:
-    info(reason)
-  try:
-    return subprocess.run(["sudo", "-v"], check=False).returncode == 0
-  except (FileNotFoundError, KeyboardInterrupt):
-    click.echo(err=True)
-    return False
 
 
 class StyledGroup(click.Group):
