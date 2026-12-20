@@ -25,7 +25,7 @@ def _build_globals(layout: paths.RepoLayout, facts: SystemFacts) -> dict[str, An
     "__app_name__": trued.__app_name__,
     "__version__": trued.__version__,
     "__repo_root__": layout.root,
-    "__user__": facts.user,
+    "__user__": layout.user,
     "__hostname__": facts.hostname,
     "__cpu_vendor__": facts.cpu_vendor,
     "__gpu_vendors__": facts.gpu_vendors,
