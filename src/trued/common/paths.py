@@ -13,12 +13,16 @@ from trued.common.errors import RepoError
 
 def _target_home(user: str) -> Path:
   """Return target user's home directory."""
-  if user:
-    try:
-      return Path(pwd.getpwnam(user).pw_dir)
-    except KeyError as exc:
-      raise RepoError(f"Unknown user: {user}") from exc
-  return Path.home()
+  if not user:
+    return Path.home()
+  try:
+    return Path(pwd.getpwnam(user).pw_dir)
+  except KeyError as exc:
+    raise RepoError(f"Unknown user: {user}") from exc
+
+
+def _default_user() -> str:
+  return os.environ.get("SUDO_USER") or os.environ.get("USER", "")
 
 
 class RepoLayout:
@@ -35,7 +39,7 @@ class RepoLayout:
         raise RepoError("RepoLayout has not been initialized with a root path")
       cls._instance = super().__new__(cls)
       cls._instance.root = root.expanduser().resolve()
-      cls._instance.user = user or os.environ.get("SUDO_USER") or os.environ.get("USER", "")
+      cls._instance.user = user if user is not None else _default_user()
       cls._instance.home_path = _target_home(cls._instance.user)
     else:
       if root is not None:
@@ -52,7 +56,7 @@ class RepoLayout:
 
   @property
   def manifest(self) -> Path:
-    return self.root / f"{__app_name__}.toml"  # optional config file
+    return self.root / f"{__app_name__}.toml"
 
   @property
   def files_dir(self) -> Path:
@@ -77,7 +81,7 @@ class RepoLayout:
   def is_valid(self) -> bool:
     return not self.missing()
 
-  def validate_repo(self) -> RepoLayout:
+  def validate_repo(self) -> Self:
     """Raise RepoError if repo is missing required entries."""
     if missing := self.missing():
       raise RepoError(f"Missing: {', '.join(str(p) for p in missing)}")
@@ -89,22 +93,24 @@ class RepoLayout:
       try:
         rel = repo_path.relative_to(self.root)
       except ValueError as exc:
-        raise RepoError(f"path not inside {self.files_dir} or {self.home_dir}: {repo_path}") from exc
+        raise RepoError(f"Path not inside {self.files_dir} or {self.home_dir}: {repo_path}") from exc
     else:
       rel = repo_path
 
-    if not rel.parts:
-      raise RepoError(f"path not inside {self.files_dir} or {self.home_dir}: {repo_path}")
-    if rel.parts[0] == "files":
-      return Path("/") / Path(*rel.parts[1:])
-    if rel.parts[0] == "home":
-      return self.home_path / Path(*rel.parts[1:])
-    raise RepoError(f"path not inside {self.files_dir} or {self.home_dir}: {repo_path}")
+    if len(rel.parts) < 2 or ".." in rel.parts:
+      raise RepoError(f"Invalid repo path: {repo_path}")
+
+    prefix, tail = rel.parts[0], Path(*rel.parts[1:])
+    if prefix == "files":
+      return Path("/") / tail
+    if prefix == "home":
+      return self.home_path / tail
+    raise RepoError(f"Path not inside {self.files_dir} or {self.home_dir}: {repo_path}")
 
   def system_to_repo(self, system_path: Path) -> Path:
-    """Map system/home path to its mirror inside repo."""
-    if not system_path.is_absolute():
-      raise RepoError(f"Expected absolute system path: {system_path}")
+    """Map an absolute system or home path to its mirror inside the repo."""
+    if not system_path.is_absolute() or ".." in system_path.parts:
+      raise RepoError(f"Invalid system path: {system_path}")
     try:
       return self.home_dir / system_path.relative_to(self.home_path)
     except ValueError:
