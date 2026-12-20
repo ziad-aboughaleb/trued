@@ -14,6 +14,7 @@ from trued.common.errors import RepoError
 
 # Single contract binding (update here if module/class identifiers change)
 LAYOUT_CLS = paths_module.RepoLayout
+META_CLS = paths_module.PathMeta
 
 
 def _stub_passwd(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, str]) -> None:
@@ -93,15 +94,27 @@ def test_unknown_user_and_validation_success(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.parametrize(
-  ("repo_input", "expected_sys"),
+  ("repo_input", "expected_sys", "expected_meta"),
   [
-    ("files/etc/nginx.conf", Path("/etc/nginx.conf")),
-    ("home/.bashrc", None),  # resolved against home_path below
-    ("home/.config/nvim/init.lua", None),
+    ("files/etc/nginx.conf", Path("/etc/nginx.conf"), META_CLS()),
+    ("files/boot/755.limine.conf", Path("/boot/limine.conf"), META_CLS(mode=0o755)),
+    ("files/etc/sudoers.d/440.wheel", Path("/etc/sudoers.d/wheel"), META_CLS(mode=0o440)),
+    ("files/etc/0640.secret.conf", Path("/etc/secret.conf"), META_CLS(mode=0o640)),
+    ("files/etc/ns.local.conf", Path("/etc/local.conf"), META_CLS(no_sync=True)),
+    ("files/etc/ns.0600.key", Path("/etc/key"), META_CLS(mode=0o600, no_sync=True)),
+    ("files/etc/0600.ns.key", Path("/etc/key"), META_CLS(mode=0o600, no_sync=True)),
+    ("home/.bashrc", None, META_CLS()),
+    ("home/.config/nvim/init.lua", None, META_CLS()),
+    ("home/ns..bashrc", None, META_CLS(no_sync=True)),
+    ("home/700.ns..ssh/config", None, META_CLS()),  # prefix only stripped from leaf filename
   ],
 )
 def test_repo_to_system_relative_and_absolute(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_input: str, expected_sys: Path | None
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  repo_input: str,
+  expected_sys: Path | None,
+  expected_meta: paths_module.PathMeta,
 ) -> None:
   home = tmp_path / "home" / "alice"
   home.mkdir(parents=True)
@@ -109,10 +122,38 @@ def test_repo_to_system_relative_and_absolute(
 
   layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
   rel = Path(repo_input)
-  expected = (home / Path(*rel.parts[1:])) if expected_sys is None else expected_sys
+  if expected_sys is None:
+    tail = Path(*rel.parts[1:])
+    clean_name = tail.name.removeprefix("ns.")
+    expected = home / tail.with_name(clean_name)
+  else:
+    expected = expected_sys
 
-  assert layout.repo_to_system(rel) == expected
-  assert layout.repo_to_system(layout.root / rel) == expected
+  assert layout.repo_to_system(rel) == (expected, expected_meta)
+  assert layout.repo_to_system(layout.root / rel) == (expected, expected_meta)
+
+
+@pytest.mark.parametrize(
+  "repo_input",
+  [
+    "files/etc/888.not-octal.conf",
+    "files/etc/12.too-short.conf",
+    "files/etc/12345.too-long.conf",
+    "files/etc/nsx.not-prefix.conf",
+  ],
+)
+def test_repo_to_system_leaves_non_matching_prefixes_intact(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_input: str
+) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
+  rel = Path(repo_input)
+  expected = Path("/") / Path(*rel.parts[1:])
+
+  assert layout.repo_to_system(rel) == (expected, META_CLS())
 
 
 @pytest.mark.parametrize(
@@ -150,12 +191,12 @@ def test_system_to_repo_and_roundtrip_invariants(tmp_path: Path, monkeypatch: py
   sys_etc = Path("/etc/ssh/sshd_config")
   repo_etc = layout.system_to_repo(sys_etc)
   assert repo_etc == layout.files_dir / "etc/ssh/sshd_config"
-  assert layout.repo_to_system(repo_etc) == sys_etc
+  assert layout.repo_to_system(repo_etc) == (sys_etc, META_CLS())
 
   sys_dot = home / ".zshrc"
   repo_dot = layout.system_to_repo(sys_dot)
   assert repo_dot == layout.home_dir / ".zshrc"
-  assert layout.repo_to_system(repo_dot) == sys_dot
+  assert layout.repo_to_system(repo_dot) == (sys_dot, META_CLS())
 
 
 @pytest.mark.parametrize(

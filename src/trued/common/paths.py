@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
 
 from trued.common.errors import RepoError
+
+# Matches leading octal mode (3-4 digits) and/or "ns." prefixes in any order.
+_PREFIX_RE = re.compile(r"^(?P<prefixes>(?:(?:ns|[0-7]{3,4})\.)+)(?P<name>.+)$")
+_OCTAL_RE = re.compile(r"^[0-7]{3,4}$")
 
 
 def _target_home(user: str) -> Path:
@@ -23,6 +28,32 @@ def _target_home(user: str) -> Path:
 
 def _default_user() -> str:
   return os.environ.get("SUDO_USER") or os.environ.get("USER", "")
+
+
+@dataclass(frozen=True, slots=True)
+class PathMeta:
+  """Metadata extracted from custom repo filename prefixes."""
+
+  mode: int | None = None
+  no_sync: bool = False
+
+
+def _parse_name(filename: str) -> tuple[str, PathMeta]:
+  """Strip leading `ns.` and octal mode prefixes, returning (clean_name, PathMeta)."""
+  match = _PREFIX_RE.match(filename)
+  if not match:
+    return filename, PathMeta()
+
+  mode: int | None = None
+  no_sync = False
+
+  for token in match.group("prefixes").rstrip(".").split("."):
+    if token == "ns":
+      no_sync = True
+    elif _OCTAL_RE.match(token):
+      mode = int(token, 8)
+
+  return match.group("name"), PathMeta(mode=mode, no_sync=no_sync)
 
 
 @dataclass(frozen=True)
@@ -66,8 +97,8 @@ class RepoLayout:
       raise RepoError(f"Missing: {', '.join(str(p) for p in missing)}")
     return self
 
-  def repo_to_system(self, repo_path: Path) -> Path:
-    """Map repo/files/... or repo/home/... (absolute or relative to root) to its system target."""
+  def repo_to_system(self, repo_path: Path) -> tuple[Path, PathMeta]:
+    """Map repo/files/... or repo/home/... to (system_target, PathMeta)."""
     if repo_path.is_absolute():
       try:
         rel = repo_path.relative_to(self.root)
@@ -79,11 +110,14 @@ class RepoLayout:
     if len(rel.parts) < 2 or ".." in rel.parts:
       raise RepoError(f"Invalid repo path: {repo_path}")
 
-    prefix, tail = rel.parts[0], Path(*rel.parts[1:])
+    prefix, *rest = rel.parts
+    clean_name, meta = _parse_name(rest[-1])
+    tail = Path(*rest[:-1], clean_name)
+
     if prefix == "files":
-      return Path("/") / tail
+      return Path("/") / tail, meta
     if prefix == "home":
-      return self.home_path / tail
+      return self.home_path / tail, meta
     raise RepoError(f"Path not inside {self.files_dir} or {self.home_dir}: {repo_path}")
 
   def system_to_repo(self, system_path: Path) -> Path:
