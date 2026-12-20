@@ -1,8 +1,10 @@
-"""Build compiled ignore patterns for critical system paths and repo entries."""
+"""Build compiled ignore patterns and iterate unignored system paths."""
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from trued.common.errors import CommandError, RepoError
 
 # Fixed critical paths that trued must never manage, overwrite, or delete.
 CRITICAL_PATTERNS: tuple[str, ...] = (
+  # Root-level hidden entries (e.g., /.snapshots)
+  r"^/\.[^/]+(/|$)",
   # Critical root-level directories (except /usr/local)
   r"^/(home|var|bin|sbin|lib|lib64|boot|dev|proc|sys|run|tmp|root|opt|srv|mnt|media)(/|$)",
   r"^/usr(?!/local(?:/|$))(/|$)",
@@ -72,5 +76,40 @@ def build_ignore_patterns(layout: paths.RepoLayout) -> IgnoreRules:
 
 def is_ignored(target: Path | str, rules: IgnoreRules) -> bool:
   """Return True if target path matches an exact ignored path or any critical regex."""
-  normalized = Path(target).as_posix()
+  normalized = target if isinstance(target, str) else target.as_posix()
   return normalized in rules.exact or any(p.search(normalized) for p in rules.patterns)
+
+
+def iter_unignored_files(
+  rules: IgnoreRules,
+  root: Path | str = "/",
+  *,
+  include_symlinks: bool = True,
+) -> Iterator[Path]:
+  """Lazily yield unignored leaf paths under `root`, pruning ignored dirs on the fly."""
+  root_str = Path(root).as_posix()
+  if is_ignored(root_str, rules):
+    return
+
+  stack: list[str] = [root_str]
+  while stack:
+    current = stack.pop()
+    try:
+      with os.scandir(current) as entries:
+        for entry in entries:
+          try:
+            if not include_symlinks and entry.is_symlink():
+              continue
+            is_dir = entry.is_dir(follow_symlinks=False)
+          except OSError:
+            continue
+
+          if is_ignored(entry.path, rules):
+            continue
+
+          if is_dir:
+            stack.append(entry.path)
+          else:
+            yield Path(entry.path)
+    except OSError:
+      continue

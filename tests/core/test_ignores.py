@@ -16,6 +16,7 @@ from trued.core import ignores as ignores_module
 BUILD_PATTERNS = ignores_module.build_ignore_patterns
 IS_IGNORED = ignores_module.is_ignored
 IGNORE_RULES_CLS = ignores_module.IgnoreRules
+ITER_UNIGNORED = ignores_module.iter_unignored_files
 
 
 def _make_layout(root: Path, *, create_files_dir: bool = True) -> paths.RepoLayout:
@@ -247,3 +248,79 @@ def test_is_ignored_edge_cases_and_isolation() -> None:
   assert IS_IGNORED(Path("/etc/custom.conf\n"), custom) is True
   assert IS_IGNORED("/etc/custom.conf\n\n", custom) is False
   assert IS_IGNORED("/etc/custom.conf\r\n", custom) is False
+
+
+def test_iter_unignored_files_prunes_ignored_dirs_and_files(tmp_path: Path) -> None:
+  kept_dir = tmp_path / "kept"
+  kept_dir.mkdir()
+  kept_file = kept_dir / "a.conf"
+  kept_file.write_text("ok", encoding="utf-8")
+
+  ignored_dir = tmp_path / "ignored_dir"
+  ignored_dir.mkdir()
+  (ignored_dir / "hidden.conf").write_text("skip", encoding="utf-8")
+
+  ignored_file = kept_dir / "exact.conf"
+  ignored_file.write_text("skip", encoding="utf-8")
+
+  rules = IGNORE_RULES_CLS(
+    patterns=(re.compile(rf"^{re.escape(str(ignored_dir))}(/|$)"),),
+    exact=frozenset({str(ignored_file)}),
+  )
+
+  found = set(ITER_UNIGNORED(rules, tmp_path))
+  assert found == {kept_file}
+
+
+def test_iter_unignored_files_when_root_is_ignored(tmp_path: Path) -> None:
+  (tmp_path / "file.txt").write_text("x", encoding="utf-8")
+  rules = IGNORE_RULES_CLS(
+    patterns=(),
+    exact=frozenset({tmp_path.as_posix()}),
+  )
+
+  assert list(ITER_UNIGNORED(rules, tmp_path)) == []
+
+
+def test_iter_unignored_files_symlink_toggle(tmp_path: Path) -> None:
+  real_dir = tmp_path / "real_dir"
+  real_dir.mkdir()
+  real_file = real_dir / "data.conf"
+  real_file.write_text("data", encoding="utf-8")
+
+  file_link = tmp_path / "file_link"
+  file_link.symlink_to(real_file)
+
+  dir_link = tmp_path / "dir_link"
+  dir_link.symlink_to(real_dir)
+
+  broken_link = tmp_path / "broken_link"
+  broken_link.symlink_to(tmp_path / "does_not_exist")
+
+  rules = IGNORE_RULES_CLS(patterns=(), exact=frozenset())
+
+  with_links = set(ITER_UNIGNORED(rules, tmp_path, include_symlinks=True))
+  assert with_links == {real_file, file_link, dir_link, broken_link}
+
+  without_links = set(ITER_UNIGNORED(rules, tmp_path, include_symlinks=False))
+  assert without_links == {real_file}
+
+
+def test_iter_unignored_files_cyclic_symlink_does_not_loop(tmp_path: Path) -> None:
+  sub = tmp_path / "sub"
+  sub.mkdir()
+  loop = sub / "self"
+  loop.symlink_to(tmp_path)
+
+  rules = IGNORE_RULES_CLS(patterns=(), exact=frozenset())
+  found = set(ITER_UNIGNORED(rules, tmp_path, include_symlinks=True))
+  assert found == {loop}
+
+
+def test_iter_unignored_files_missing_root_and_str_input(tmp_path: Path) -> None:
+  rules = IGNORE_RULES_CLS(patterns=(), exact=frozenset())
+  assert list(ITER_UNIGNORED(rules, tmp_path / "missing")) == []
+
+  target = tmp_path / "hello.txt"
+  target.write_text("hi", encoding="utf-8")
+  assert list(ITER_UNIGNORED(rules, str(tmp_path))) == [target]

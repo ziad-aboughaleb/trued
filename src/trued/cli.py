@@ -10,6 +10,7 @@ import click
 from trued import __app_name__, __version__
 from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
+from trued.commands.save import save_cmd
 from trued.common import paths, state, ui
 from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
 
@@ -58,6 +59,7 @@ def cli(click_ctx: click.Context) -> None:
 
 cli.add_command(init_cmd, name="init")
 cli.add_command(cleanup_cmd, name="cleanup")
+cli.add_command(save_cmd, name="save")
 
 
 def main() -> None:
