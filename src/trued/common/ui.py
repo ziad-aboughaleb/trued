@@ -126,6 +126,7 @@ class StyledGroup(click.Group):
     if opts:
       with formatter.section(paint("Options", "bold")):
         formatter.write_dl(opts)
+    self.format_commands(ctx, formatter)
 
   def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     commands = []
