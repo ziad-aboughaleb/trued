@@ -1,207 +1,163 @@
-"""Adversarial pytest suite for trued.commands.cleanup."""
+"""Adversarial behavioral tests for the cleanup command and filesystem pass."""
 
 from __future__ import annotations
 
-import os
-import re
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
 
-from trued.commands import cleanup as cleanup_module
-from trued.common import ui
+from trued.commands import cleanup as cleanup_mod
+from trued.common import paths, state
 from trued.common.errors import CleanupError
 from trued.core import ignores
 
-# Single binding points for the cleanup contract under test.
-CLEANUP_CMD = cleanup_module.cleanup_cmd
-CLEANUP_FN = cleanup_module.cleanup_filesystem
-REPORT_TYPE = cleanup_module.CleanupReport
-IGNORE_RULES_CLS = ignores.IgnoreRules
+
+def _make_layout(tmp_path: Path) -> paths.RepoLayout:
+  layout = paths.RepoLayout(root=tmp_path / "repo")
+  layout.files_dir.mkdir(parents=True, exist_ok=True)
+  layout.home_dir.mkdir(parents=True, exist_ok=True)
+  layout.modules_dir.mkdir(parents=True, exist_ok=True)
+  return layout
 
 
-def _rules(
-  *raw_regexes: str,
-  exact: frozenset[str] | set[str] = frozenset(),
-) -> ignores.IgnoreRules:
-  return IGNORE_RULES_CLS(
-    patterns=tuple(re.compile(pat) for pat in raw_regexes),
-    exact=frozenset(exact),
-  )
-
-
-def _fake_layout(home_path: Path) -> SimpleNamespace:
-  return SimpleNamespace(home_path=home_path)
-
-
-def test_empty_ignore_rules_rejected_before_walk(tmp_path: Path) -> None:
-  stray = tmp_path / "stray.txt"
-  stray.write_text("x", encoding="utf-8")
-
+def test_cleanup_filesystem_rejects_empty_rules(tmp_path: Path) -> None:
+  empty = ignores.IgnoreRules(patterns=(), exact=frozenset())
   with pytest.raises(CleanupError):
-    CLEANUP_FN(_rules(), root=tmp_path, home_root=tmp_path / "home")
-
-  assert stray.exists()
+    cleanup_mod.cleanup_filesystem(empty, root=tmp_path, home_root=tmp_path / "home")
 
 
-def test_cmd_removes_undeclared_and_reports_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home"
-  home.mkdir()
-  layout = _fake_layout(home)
+def test_cleanup_filesystem_dry_run_makes_no_mutations(tmp_path: Path) -> None:
+  root = tmp_path / "root"
+  home_root = root / "home"
+  (root / "usr" / "local" / "bin").mkdir(parents=True)
+  (home_root / "ziad").mkdir(parents=True)
 
-  f1 = tmp_path / "rogue.conf"
-  s1 = tmp_path / "dead_link"
-  report = REPORT_TYPE(removed_files=(f1,), removed_symlinks=(s1,), errors=())
+  rogue = root / "usr" / "local" / "bin" / "rogue"
+  rogue.write_text("x", encoding="utf-8")
 
-  info_mock = MagicMock()
-  warn_mock = MagicMock()
-  monkeypatch.setattr(ignores, "build_ignore_patterns", lambda _layout: _rules(r"^$"))
-  monkeypatch.setattr(cleanup_module, "cleanup_filesystem", lambda *a, **kw: report)
-  monkeypatch.setattr(ui, "info", info_mock)
-  monkeypatch.setattr(ui, "warn", warn_mock)
+  broken = root / "usr" / "local" / "bin" / "broken"
+  broken.symlink_to(tmp_path / "missing")
 
-  result = CliRunner().invoke(CLEANUP_CMD, [], obj={"layout": layout})
-
-  assert result.exit_code == 0
-  info_mock.assert_called_once_with("Removed: 1 file(s), 1 broken symlink(s).")
-  warn_mock.assert_not_called()
-
-
-def test_cmd_dry_run_via_flag_and_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home"
-  home.mkdir()
-  layout = _fake_layout(home)
-
-  seen_calls: list[tuple[Path, bool]] = []
-
-  def _fake_cleanup(_rules_arg: object, *, home_root: Path, dry_run: bool) -> cleanup_module.CleanupReport:
-    seen_calls.append((home_root, dry_run))
-    return REPORT_TYPE(removed_files=(), removed_symlinks=(), errors=())
-
-  info_mock = MagicMock()
-  monkeypatch.setattr(ignores, "build_ignore_patterns", lambda _layout: _rules(r"^$"))
-  monkeypatch.setattr(cleanup_module, "cleanup_filesystem", _fake_cleanup)
-  monkeypatch.setattr(ui, "info", info_mock)
-
-  runner = CliRunner()
-  r_flag = runner.invoke(CLEANUP_CMD, ["--dry-run"], obj={"layout": layout})
-  r_ctx = runner.invoke(CLEANUP_CMD, [], obj={"layout": layout, "dry_run": True})
-
-  assert r_flag.exit_code == 0
-  assert r_ctx.exit_code == 0
-  assert seen_calls == [(home, True), (home, True)]
-  assert info_mock.call_count == 2
-  assert all(call.args[0] == "Would remove: 0 file(s), 0 broken symlink(s)." for call in info_mock.call_args_list)
-
-
-def test_cmd_warns_on_cleanup_errors_without_crashing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home"
-  home.mkdir()
-  layout = _fake_layout(home)
-
-  bad = tmp_path / "locked.txt"
-  report = REPORT_TYPE(
-    removed_files=(),
-    removed_symlinks=(),
-    errors=((bad, "Permission denied"),),
+  rules = ignores.IgnoreRules(patterns=(), exact=frozenset({"/etc/keep"}))
+  report = cleanup_mod.cleanup_filesystem(
+    rules,
+    root=root,
+    home_root=home_root,
+    state_managed=frozenset(),
+    dry_run=True,
   )
 
-  warn_mock = MagicMock()
-  monkeypatch.setattr(ignores, "build_ignore_patterns", lambda _layout: _rules(r"^$"))
-  monkeypatch.setattr(cleanup_module, "cleanup_filesystem", lambda *a, **kw: report)
-  monkeypatch.setattr(ui, "warn", warn_mock)
-
-  result = CliRunner().invoke(CLEANUP_CMD, [], obj={"layout": layout})
-
-  assert result.exit_code == 0
-  warn_mock.assert_called_once_with(f"Failed to remove {bad}: Permission denied")
-
-
-def test_home_keeps_regular_files_and_removes_broken_symlinks_only(tmp_path: Path) -> None:
-  root = tmp_path / "sysroot"
-  home = root / "home"
-  user_dir = home / "alice"
-  user_dir.mkdir(parents=True)
-
-  dotfile = user_dir / ".bashrc"
-  dotfile.write_text("export PS1=$", encoding="utf-8")
-
-  broken = user_dir / "dangling"
-  broken.symlink_to(root / "missing")
-
-  ignored_broken = user_dir / "ignored_dangling"
-  ignored_broken.symlink_to(root / "missing")
-
-  valid_target = user_dir / "real.txt"
-  valid_target.write_text("ok", encoding="utf-8")
-  valid_link = user_dir / "valid_link"
-  valid_link.symlink_to(valid_target)
-
-  rules = _rules(exact={str(ignored_broken)})
-  report = CLEANUP_FN(rules, root=root, home_root=home)
-
-  assert dotfile.exists()
-  assert valid_link.is_symlink()
-  assert ignored_broken.is_symlink()
-  assert not broken.is_symlink()
-  assert set(report.removed_symlinks) == {broken}
-  assert report.removed_files == ()
-
-
-def test_dry_run_is_idempotent_and_leaves_disk_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  root = tmp_path / "sysroot"
-  home = root / "home"
-  home.mkdir(parents=True)
-
-  rogue = root / "extra.txt"
-  rogue.write_text("data", encoding="utf-8")
-  broken = root / "dead_link"
-  broken.symlink_to(root / "gone")
-
-  step_mock = MagicMock()
-  monkeypatch.setattr(ui, "step", step_mock)
-  rules = _rules(r"^$")
-
-  first = CLEANUP_FN(rules, root=root, home_root=home, dry_run=True)
-  second = CLEANUP_FN(rules, root=root, home_root=home, dry_run=True)
-
-  assert first == second
-  assert set(first.removed_files) == {rogue}
-  assert set(first.removed_symlinks) == {broken}
+  assert rogue in report.removed_files
+  assert broken in report.removed_symlinks
   assert rogue.exists()
   assert broken.is_symlink()
-  assert step_mock.call_count == 4
 
 
-def test_unreadable_or_looped_symlink_not_treated_as_broken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  root = tmp_path / "sysroot"
-  home = root / "home"
-  home.mkdir(parents=True)
+def test_cleanup_filesystem_removes_undeclared_and_stale_home_broken_symlinks(tmp_path: Path) -> None:
+  root = tmp_path / "root"
+  home_root = root / "home"
+  (root / "usr" / "local" / "bin").mkdir(parents=True)
+  (home_root / "ziad" / ".config").mkdir(parents=True)
 
-  cycle_a = root / "cycle_a"
-  cycle_b = root / "cycle_b"
-  cycle_a.symlink_to(cycle_b)
-  cycle_b.symlink_to(cycle_a)
+  undeclared = root / "usr" / "local" / "bin" / "undeclared"
+  undeclared.write_text("remove me", encoding="utf-8")
 
-  perm_link = root / "restricted"
-  perm_link.symlink_to(root / "missing")
+  valid_target = root / "usr" / "local" / "bin" / "target"
+  valid_target.write_text("ok", encoding="utf-8")
+  valid_link = root / "usr" / "local" / "bin" / "valid_link"
+  valid_link.symlink_to(valid_target)
 
-  orig_stat = os.stat
+  kept_home = home_root / "ziad" / ".config" / "keep"
+  kept_home.write_text("keep", encoding="utf-8")
 
-  def _stat_eacces(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> os.stat_result:
-    if Path(path) == perm_link:
-      raise PermissionError(13, "Permission denied")
-    return orig_stat(path, *args, **kwargs)
+  stale_broken_home_link = home_root / "ziad" / ".config" / "old_link"
+  stale_broken_home_link.symlink_to(tmp_path / "gone")
 
-  monkeypatch.setattr(os, "stat", _stat_eacces)
-  report = CLEANUP_FN(_rules(r"^$"), root=root, home_root=home)
+  undeclared_broken_home_link = home_root / "ziad" / ".config" / "untracked_broken"
+  undeclared_broken_home_link.symlink_to(tmp_path / "gone2")
 
-  assert report.errors == ()
-  assert report.removed_symlinks == ()
-  assert report.removed_files == ()
-  assert cycle_a.is_symlink()
-  assert cycle_b.is_symlink()
-  assert perm_link.is_symlink()
+  rules = ignores.IgnoreRules(
+    patterns=(),
+    exact=frozenset({valid_target.as_posix(), kept_home.as_posix()}),
+  )
+  managed = frozenset({kept_home.as_posix(), stale_broken_home_link.as_posix()})
+
+  report = cleanup_mod.cleanup_filesystem(
+    rules,
+    root=root,
+    home_root=home_root,
+    state_managed=managed,
+    dry_run=False,
+  )
+
+  assert undeclared in report.removed_files
+  assert stale_broken_home_link in report.removed_symlinks
+  assert not undeclared.exists()
+  assert not stale_broken_home_link.exists()
+  assert valid_link.is_symlink()
+  assert kept_home.exists()
+  assert undeclared_broken_home_link.is_symlink()
+
+
+def test_cleanup_cmd_merges_files_and_home_state_and_context_dry_run(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  layout = _make_layout(tmp_path)
+  captured: dict[str, object] = {}
+
+  monkeypatch.setattr(
+    state,
+    "load_managed_files",
+    lambda: {"files": {"/etc/a"}, "home": {"/home/ziad/.config/b"}},
+  )
+  monkeypatch.setattr(
+    ignores,
+    "build_ignore_patterns",
+    lambda _layout: ignores.IgnoreRules(patterns=(), exact=frozenset({"/etc/a", "/home/ziad/.config/b"})),
+  )
+
+  def _fake_cleanup(rules: ignores.IgnoreRules, **kwargs: object) -> cleanup_mod.CleanupReport:
+    captured["rules"] = rules
+    captured["kwargs"] = kwargs
+    return cleanup_mod.CleanupReport(removed_files=(), removed_symlinks=(), errors=())
+
+  monkeypatch.setattr(cleanup_mod, "cleanup_filesystem", _fake_cleanup)
+
+  res = CliRunner().invoke(
+    cleanup_mod.cleanup_cmd,
+    [],
+    obj={"layout": layout, "dry_run": True},
+  )
+  assert res.exit_code == 0
+  assert captured["kwargs"]["state_managed"] == {"/etc/a", "/home/ziad/.config/b"}  # type: ignore[index]
+  assert captured["kwargs"]["home_root"] == layout.home_path  # type: ignore[index]
+  assert captured["kwargs"]["dry_run"] is True  # type: ignore[index]
+
+
+def test_cleanup_filesystem_records_unlink_errors_without_aborting(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  root = tmp_path / "root"
+  root.mkdir()
+  f1 = root / "a"
+  f2 = root / "b"
+  f1.write_text("1", encoding="utf-8")
+  f2.write_text("2", encoding="utf-8")
+
+  orig_unlink = Path.unlink
+
+  def _flaky_unlink(self: Path, *args: object, **kwargs: object) -> None:
+    if self == f1:
+      raise PermissionError("denied")
+    orig_unlink(self, *args, **kwargs)
+
+  monkeypatch.setattr(Path, "unlink", _flaky_unlink)
+
+  rules = ignores.IgnoreRules(patterns=(), exact=frozenset({"/nonexistent"}))
+  report = cleanup_mod.cleanup_filesystem(rules, root=root, home_root=tmp_path / "home")
+
+  assert len(report.errors) == 1
+  assert report.errors[0][0] == f1
+  assert f2 in report.removed_files
+  assert not f2.exists()

@@ -62,6 +62,13 @@ def cli(click_ctx: click.Context) -> None:
 @click.pass_context
 def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: object) -> None:
   layout = (click_ctx.obj or {}).get("layout")
+  if layout is None and state.STATE_FILE.exists():
+    try:
+      candidate = paths.RepoLayout(root=state.load_repo_path())
+      if candidate.is_valid():
+        layout = candidate
+    except StateError:
+      return
   if layout is not None:
     state.sync_managed_files(layout)
 

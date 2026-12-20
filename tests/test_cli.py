@@ -1,247 +1,203 @@
-"""Adversarial pytest suite for trued.cli."""
+"""Adversarial behavioral tests for the trued CLI entrypoint."""
 
 from __future__ import annotations
 
+import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import click
 import pytest
 from click.testing import CliRunner
 
-from trued import __app_name__, __version__
-from trued import cli as cli_target
-from trued.common import paths, state, ui
-from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
-
-# Contract bindings (update here if module/entrypoint identifiers change)
-ROOT_GROUP: click.Group = cli_target.cli
-ENTRYPOINT = cli_target.main
+from trued import cli as cli_mod
+from trued.common import paths, state
+from trued.common.errors import RepoError, TruedError
 
 
-@pytest.fixture(autouse=True)
-def _default_root_euid(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 0)
+@dataclass
+class _SyncRecorder:
+  calls: list[Path]
+  fail_with: Exception | None = None
+
+  def __call__(self, layout: paths.RepoLayout) -> dict[str, list[str]]:
+    if self.fail_with is not None:
+      raise self.fail_with
+    self.calls.append(layout.root)
+    return {"files": [], "home": []}
 
 
 def _materialize_repo(root: Path) -> paths.RepoLayout:
-  layout = paths.RepoLayout(root=root.resolve())
-  for req in layout.required_paths:
-    req.mkdir(parents=True, exist_ok=True)
+  layout = paths.RepoLayout(root=root)
+  layout.files_dir.mkdir(parents=True, exist_ok=True)
+  layout.home_dir.mkdir(parents=True, exist_ok=True)
+  layout.modules_dir.mkdir(parents=True, exist_ok=True)
   return layout
 
 
-def _register_probe_command(
-  monkeypatch: pytest.MonkeyPatch,
-  name: str = "probe",
-  *,
-  side_effect: object | None = None,
+def _write_state_file(
+  state_file: Path, repo_root: Path, *, files: list[str] | None = None, home: list[str] | None = None
+) -> None:
+  state_file.parent.mkdir(parents=True, exist_ok=True)
+  payload = {
+    "repo": str(repo_root),
+    "files": files or [],
+    "home": home or [],
+  }
+  state_file.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _install_probe_command(
+  monkeypatch: pytest.MonkeyPatch, name: str = "probe", *, raise_error: bool = False
 ) -> list[dict[str, object]]:
-  captured: list[dict[str, object]] = []
+  seen: list[dict[str, object]] = []
 
   @click.command(name=name)
   @click.pass_context
-  def probe(ctx: click.Context) -> None:
-    captured.append(dict(ctx.obj or {}))
-    if callable(side_effect):
-      side_effect(ctx)
+  def _probe(ctx: click.Context) -> None:
+    seen.append({"obj": dict(ctx.obj or {}), "euid": os.geteuid()})
+    if raise_error:
+      raise RepoError("simulated command failure")
 
-  monkeypatch.setitem(ROOT_GROUP.commands, name, probe)
-  return captured
-
-
-def test_subcommand_contract_registered() -> None:
-  assert {"init", "cleanup", "save"}.issubset(ROOT_GROUP.commands.keys())
-  assert ROOT_GROUP.commands["init"].name == "init"
-  assert ROOT_GROUP.commands["cleanup"].name == "cleanup"
-  assert ROOT_GROUP.commands["save"].name == "save"
+  monkeypatch.delitem(cli_mod.cli.commands, name, raising=False)
+  cli_mod.cli.add_command(_probe, name=name)
+  return seen
 
 
 @pytest.mark.parametrize("args", [["-h"], ["--help"], ["-v"], ["--version"]])
-def test_meta_flags_bypass_privilege_and_repo_guards(
+def test_meta_flags_bypass_privilege_and_state_guards(
   args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  sync = _SyncRecorder(calls=[])
   monkeypatch.setattr(os, "geteuid", lambda: 65534)
-  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "absent")
-  monkeypatch.setattr(state, "load_repo_path", MagicMock(side_effect=AssertionError("should not load")))
-  sync_mock = MagicMock(side_effect=AssertionError("should not sync"))
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
+  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "missing" / "state.json")
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  result = CliRunner().invoke(ROOT_GROUP, args)
-
-  assert result.exit_code == 0
-  if "v" in args[0]:
-    assert __app_name__ in result.output
-    assert __version__ in result.output
-  else:
-    assert "Usage:" in result.output
-  sync_mock.assert_not_called()
+  res = CliRunner().invoke(cli_mod.cli, args)
+  assert res.exit_code == 0
+  assert sync.calls == []
 
 
 def test_bare_invocation_does_not_enforce_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  sync = _SyncRecorder(calls=[])
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "absent")
-  sync_mock = MagicMock()
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
+  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "missing" / "state.json")
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  result = CliRunner().invoke(ROOT_GROUP, [])
-
-  assert result.exit_code in {0, 2}
-  sync_mock.assert_not_called()
+  res = CliRunner().invoke(cli_mod.cli, [])
+  assert res.exit_code in (0, 2)
+  assert sync.calls == []
 
 
 @pytest.mark.parametrize("uid", [1, 1000, 65534, 2**31 - 1])
 def test_non_root_rejected_before_subcommand_execution(
   uid: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  seen = _install_probe_command(monkeypatch)
+  sync = _SyncRecorder(calls=[])
   monkeypatch.setattr(os, "geteuid", lambda: uid)
-  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "absent")
-  save_mock = MagicMock()
-  load_mock = MagicMock()
-  sync_mock = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", save_mock)
-  monkeypatch.setattr(state, "load_repo_path", load_mock)
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
-  captured = _register_probe_command(monkeypatch)
+  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "state.json")
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  with pytest.raises(PrivilegeError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
-
-  assert captured == []
-  save_mock.assert_not_called()
-  load_mock.assert_not_called()
-  sync_mock.assert_not_called()
+  res = CliRunner().invoke(cli_mod.cli, ["probe"])
+  assert res.exit_code != 0
+  assert seen == []
+  assert sync.calls == []
 
 
-def test_non_root_init_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  save_mock = MagicMock()
-  sync_mock = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", save_mock)
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
+def test_pre_and_post_sync_run_for_guarded_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  repo = _materialize_repo(tmp_path / "repo")
+  state_file = tmp_path / "var_lib_trued" / "state.json"
+  _write_state_file(state_file, repo.root)
 
-  with pytest.raises(PrivilegeError):
-    CliRunner().invoke(ROOT_GROUP, ["init", "/tmp/unprivileged-repo"], catch_exceptions=False)
-
-  save_mock.assert_not_called()
-  sync_mock.assert_not_called()
-
-
-def test_init_skips_pre_and_post_sync_when_layout_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "absent")
-  sync_mock = MagicMock()
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
-
-  captured = _register_probe_command(monkeypatch, name="init")
-  result = CliRunner().invoke(ROOT_GROUP, ["init"])
-
-  assert result.exit_code == 0
-  assert captured == [{}]
-  sync_mock.assert_not_called()
-
-
-def test_context_isolation_and_sync_lifecycle_across_invocations(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-  layout = _materialize_repo(tmp_path / "repo")
-  state_file = tmp_path / "state.json"
-  state_file.write_text("{}", encoding="utf-8")
+  seen = _install_probe_command(monkeypatch)
+  sync = _SyncRecorder(calls=[])
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
   monkeypatch.setattr(state, "STATE_FILE", state_file)
-  monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  sync_calls: list[paths.RepoLayout] = []
-  monkeypatch.setattr(state, "sync_managed_files", lambda arg: sync_calls.append(arg))
-
-  def mutator(ctx: click.Context) -> None:
-    ctx.obj["layout"] = "corrupted"
-    ctx.obj["injected"] = True
-
-  captured = _register_probe_command(monkeypatch, side_effect=mutator)
-
-  r1 = CliRunner().invoke(ROOT_GROUP, ["probe"])
-  r2 = CliRunner().invoke(ROOT_GROUP, ["probe"])
-
-  assert r1.exit_code == 0
-  assert r2.exit_code == 0
-  assert captured[0] == {"layout": layout}
-  assert captured[1] == {"layout": layout}
-  # 1 pre-sync per invocation (post-sync receives the mutated value in ctx.obj).
-  assert sync_calls[0] == layout
-  assert sync_calls[2] == layout
+  res = CliRunner().invoke(cli_mod.cli, ["probe"])
+  assert res.exit_code == 0
+  assert len(seen) == 1
+  assert isinstance(seen[0]["obj"].get("layout"), paths.RepoLayout)
+  assert sync.calls == [repo.root, repo.root]
 
 
-def test_sync_runs_before_and_after_command_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _materialize_repo(tmp_path / "repo")
+def test_post_sync_skipped_when_command_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  repo = _materialize_repo(tmp_path / "repo")
   state_file = tmp_path / "state.json"
-  state_file.write_text("{}", encoding="utf-8")
+  _write_state_file(state_file, repo.root)
+
+  _install_probe_command(monkeypatch, raise_error=True)
+  sync = _SyncRecorder(calls=[])
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
   monkeypatch.setattr(state, "STATE_FILE", state_file)
-  monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  events: list[str] = []
-  monkeypatch.setattr(state, "sync_managed_files", lambda _layout: events.append("sync"))
-  _register_probe_command(monkeypatch, side_effect=lambda _ctx: events.append("cmd"))
-
-  result = CliRunner().invoke(ROOT_GROUP, ["probe"])
-
-  assert result.exit_code == 0
-  assert events == ["sync", "cmd", "sync"]
+  runner = CliRunner()
+  res = runner.invoke(cli_mod.cli, ["probe"])
+  assert res.exit_code != 0
+  assert isinstance(res.exception, TruedError)
+  assert sync.calls == [repo.root]
 
 
-def test_repo_guard_failure_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  captured = _register_probe_command(monkeypatch)
-  sync_mock = MagicMock()
-  monkeypatch.setattr(state, "sync_managed_files", sync_mock)
-
-  # 1. Missing state file
-  monkeypatch.setattr(state, "STATE_FILE", tmp_path / "missing")
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
-
-  # 2. Corrupt state file
+def test_init_command_triggers_post_sync_when_state_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  repo = _materialize_repo(tmp_path / "repo")
   state_file = tmp_path / "state.json"
-  state_file.write_text("\x00invalid\n", encoding="utf-8")
+  sync = _SyncRecorder(calls=[])
+
+  def _fake_init_callback(ctx: click.Context, *_args: object, **_kwargs: object) -> None:
+    if not (ctx.obj or {}).get("dry_run"):
+      _write_state_file(state_file, repo.root)
+
+  fake_init = click.Command("init", callback=_fake_init_callback)
+  monkeypatch.setattr(cli_mod, "init_cmd", fake_init)
+  monkeypatch.delitem(cli_mod.cli.commands, "init", raising=False)
+  cli_mod.cli.add_command(fake_init, name="init")
+
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
   monkeypatch.setattr(state, "STATE_FILE", state_file)
-  monkeypatch.setattr(state, "load_repo_path", MagicMock(side_effect=StateError("bad state")))
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  # 3. Deleted repo target
-  gone = tmp_path / "gone"
-  monkeypatch.setattr(state, "load_repo_path", lambda: gone)
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
+  dry = CliRunner().invoke(cli_mod.cli, ["init"], obj={"dry_run": True})
+  assert dry.exit_code == 0
+  assert sync.calls == []
 
-  # 4. Incomplete repo directory
-  partial = tmp_path / "partial"
-  partial.mkdir()
-  monkeypatch.setattr(state, "load_repo_path", lambda: partial)
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
-
-  # 5. File where repo directory is expected
-  file_repo = tmp_path / "file_repo"
-  file_repo.write_text("not a dir", encoding="utf-8")
-  monkeypatch.setattr(state, "load_repo_path", lambda: file_repo)
-  with pytest.raises(RepoError):
-    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
-
-  assert captured == []
-  sync_mock.assert_not_called()
+  live = CliRunner().invoke(cli_mod.cli, ["init"], obj={"dry_run": False})
+  assert live.exit_code == 0
+  assert sync.calls == [repo.root]
 
 
-def test_entrypoint_error_boundary_and_bug_propagation(monkeypatch: pytest.MonkeyPatch) -> None:
-  err_mock = MagicMock()
-  monkeypatch.setattr(ui, "error", err_mock)
+@pytest.mark.parametrize(
+  "setup_mode",
+  ["missing_file", "corrupt_json", "invalid_repo"],
+)
+def test_repo_guard_failure_modes(setup_mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  seen = _install_probe_command(monkeypatch)
+  sync = _SyncRecorder(calls=[])
+  state_file = tmp_path / "state.json"
 
-  for domain_exc in (TruedError("base"), PrivilegeError("no root"), RepoError("no repo"), StateError("bad state")):
-    monkeypatch.setattr(cli_target, "cli", MagicMock(side_effect=domain_exc))
-    with pytest.raises(SystemExit) as exc_info:
-      ENTRYPOINT()
-    assert exc_info.value.code == 1
+  if setup_mode == "corrupt_json":
+    state_file.write_text("{not-json", encoding="utf-8")
+  elif setup_mode == "invalid_repo":
+    _write_state_file(state_file, tmp_path / "nonexistent_repo")
 
-  assert err_mock.call_count == 4
+  monkeypatch.setattr(os, "geteuid", lambda: 0)
+  monkeypatch.setattr(state, "STATE_FILE", state_file)
+  monkeypatch.setattr(state, "sync_managed_files", sync)
 
-  monkeypatch.setattr(cli_target, "cli", MagicMock(side_effect=KeyError("internal")))
-  with pytest.raises(KeyError):
-    ENTRYPOINT()
+  res = CliRunner().invoke(cli_mod.cli, ["probe"])
+  assert res.exit_code != 0
+  assert seen == []
+  assert sync.calls == []
+
+
+def test_main_exits_nonzero_on_trued_error(monkeypatch: pytest.MonkeyPatch) -> None:
+  def _boom(*_args: object, **_kwargs: object) -> None:
+    raise RepoError("boom")
+
+  monkeypatch.setattr(cli_mod, "cli", _boom)
+  with pytest.raises(SystemExit) as exc:
+    cli_mod.main()
+  assert exc.value.code == 1

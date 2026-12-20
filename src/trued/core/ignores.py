@@ -68,6 +68,13 @@ def build_ignore_patterns(layout: paths.RepoLayout) -> IgnoreRules:
       sys_path, _ = layout.repo_to_system(entry)
       exact.add(sys_path.as_posix())
 
+  home_dir = layout.home_dir
+  if home_dir.is_dir():
+    for entry in home_dir.rglob("*"):
+      if entry.is_file() or entry.is_symlink():
+        rel = entry.relative_to(home_dir)
+        exact.add((layout.home_path / rel).as_posix())
+
   return IgnoreRules(
     patterns=tuple(re.compile(p) for p in CRITICAL_PATTERNS),
     exact=frozenset(exact),

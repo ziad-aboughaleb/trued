@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import click
 
-from trued.common import ui
+from trued.common import state, ui
 from trued.common.errors import CleanupError
 from trued.core import ignores
-
-_HOME_SKIP_PATTERN = re.compile(r"/(\.local/share/(umu|Steam|flatpak)|\.var|containers)(/|$)")
 
 
 @dataclass(frozen=True)
@@ -62,9 +59,10 @@ def cleanup_filesystem(
   *,
   root: Path = Path("/"),
   home_root: Path = Path("/home"),
+  state_managed: frozenset[str] | set[str] = frozenset(),
   dry_run: bool = False,
 ) -> CleanupReport:
-  """Remove undeclared files and broken symlinks system-wide (broken symlinks only in home_root)."""
+  """Remove undeclared files and broken symlinks, including stale state-tracked home paths."""
   if not ignore_rules.patterns and not ignore_rules.exact:
     raise CleanupError("ignore_rules cannot be empty; refusing to clean filesystem.")
 
@@ -72,24 +70,18 @@ def cleanup_filesystem(
   removed_symlinks: list[Path] = []
   errors: list[tuple[Path, str]] = []
 
-  # 1. System-wide pass via ignores.iter_unignored_files (prunes ignored dirs including /home).
-  for entry in ignores.iter_unignored_files(ignore_rules, root, include_symlinks=True):
-    if entry == home_root or home_root in entry.parents:
-      continue
+  for entry in ignores.iter_unignored_files(
+    ignore_rules,
+    root,
+    include_symlinks=True,
+    state_managed=state_managed,
+    home_root=home_root,
+  ):
     if entry.is_symlink():
       if _is_broken_symlink(entry):
         _remove_entry(entry, removed_symlinks, errors, dry_run=dry_run)
       continue
     _remove_entry(entry, removed_files, errors, dry_run=dry_run)
-
-  # 2. Home pass via ignores.iter_unignored_files (broken symlinks only, skip container dirs).
-  home_rules = ignores.IgnoreRules(
-    patterns=(_HOME_SKIP_PATTERN,),
-    exact=ignore_rules.exact,
-  )
-  for entry in ignores.iter_unignored_files(home_rules, home_root, include_symlinks=True):
-    if _is_broken_symlink(entry):
-      _remove_entry(entry, removed_symlinks, errors, dry_run=dry_run)
 
   return CleanupReport(
     removed_files=tuple(removed_files),
@@ -107,10 +99,14 @@ def cleanup_cmd(ctx: click.Context, dry_run: bool) -> None:
   layout = obj["layout"]
   effective_dry_run: bool = bool(dry_run or obj.get("dry_run", False))
 
+  managed = state.load_managed_files()
+  state_managed = managed["files"] | managed["home"]
+
   ignore_rules = ignores.build_ignore_patterns(layout)
   report = cleanup_filesystem(
     ignore_rules,
     home_root=layout.home_path,
+    state_managed=state_managed,
     dry_run=effective_dry_run,
   )
 
