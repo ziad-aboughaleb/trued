@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +12,8 @@ import click
 from trued.common import ui
 from trued.common.errors import CleanupError
 from trued.core import ignores
+
+_HOME_SKIP_PATTERN = re.compile(r"/(\.local/share/(umu|Steam|flatpak)|\.var|containers)(/|$)")
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,7 @@ def cleanup_filesystem(
   removed_symlinks: list[Path] = []
   errors: list[tuple[Path, str]] = []
 
+  # 1. System-wide pass via ignores.iter_unignored_files (prunes ignored dirs including /home).
   for entry in ignores.iter_unignored_files(ignore_rules, root, include_symlinks=True):
     if entry == home_root or home_root in entry.parents:
       continue
@@ -78,33 +82,14 @@ def cleanup_filesystem(
       continue
     _remove_entry(entry, removed_files, errors, dry_run=dry_run)
 
-  def on_walk_error(exc: OSError) -> None:
-    path = Path(exc.filename) if exc.filename else home_root
-    errors.append((path, str(exc)))
-
-  if home_root.is_dir():
-    for dirpath, dirnames, filenames in os.walk(home_root, topdown=True, followlinks=False, onerror=on_walk_error):
-      current_dir = Path(dirpath)
-      keep_dirs: list[str] = []
-      for name in dirnames:
-        entry = current_dir / name
-        if ignores.is_ignored(entry, ignore_rules):
-          continue
-        if entry.is_symlink():
-          if _is_broken_symlink(entry):
-            _remove_entry(entry, removed_symlinks, errors, dry_run=dry_run)
-          continue
-        if os.path.ismount(entry):
-          continue
-        keep_dirs.append(name)
-      dirnames[:] = keep_dirs
-
-      for name in filenames:
-        entry = current_dir / name
-        if ignores.is_ignored(entry, ignore_rules):
-          continue
-        if _is_broken_symlink(entry):
-          _remove_entry(entry, removed_symlinks, errors, dry_run=dry_run)
+  # 2. Home pass via ignores.iter_unignored_files (broken symlinks only, skip container dirs).
+  home_rules = ignores.IgnoreRules(
+    patterns=(_HOME_SKIP_PATTERN,),
+    exact=ignore_rules.exact,
+  )
+  for entry in ignores.iter_unignored_files(home_rules, home_root, include_symlinks=True):
+    if _is_broken_symlink(entry):
+      _remove_entry(entry, removed_symlinks, errors, dry_run=dry_run)
 
   return CleanupReport(
     removed_files=tuple(removed_files),

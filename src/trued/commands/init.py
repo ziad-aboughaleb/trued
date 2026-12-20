@@ -42,7 +42,7 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
 
   if already_valid:
     if effective_dry_run:
-      ui.step("save", str(state.REPO_POINTER), dry_run=True)
+      ui.step("save", str(state.STATE_FILE), dry_run=True)
     else:
       state.save_repo_path(root)
       ui.ok(f"Adopted existing repository at {root}")
@@ -60,7 +60,7 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
     _chown_to_sudo_user(root)
 
   if effective_dry_run:
-    ui.step("save", str(state.REPO_POINTER), dry_run=True)
+    ui.step("save", str(state.STATE_FILE), dry_run=True)
   else:
     state.save_repo_path(root)
     ui.ok(f"Initialized repository at {root}")

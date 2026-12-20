@@ -16,11 +16,11 @@ from trued.common.errors import PrivilegeError, RepoError, StateError, TruedErro
 
 
 def _require_repo() -> paths.RepoLayout:
-  """Verify the state pointer file exists, loads, and points to a valid repo."""
-  if not state.REPO_POINTER.exists():
+  """Verify the state file exists, loads, points to a valid repo, and syncs managed files."""
+  if not state.STATE_FILE.exists():
     ui.warn("No repository initialized yet.")
     ui.info("Run: trued init <path>")
-    raise RepoError(f"State file not found: {state.REPO_POINTER}")
+    raise RepoError(f"State file not found: {state.STATE_FILE}")
 
   try:
     root = state.load_repo_path()
@@ -35,6 +35,7 @@ def _require_repo() -> paths.RepoLayout:
     ui.info(f"Run: trued init {root}")
     raise RepoError(f"Invalid repository: {root}")
 
+  state.sync_managed_files(layout)
   return layout
 
 
@@ -55,6 +56,14 @@ def cli(click_ctx: click.Context) -> None:
     return
 
   click_ctx.obj["layout"] = _require_repo()
+
+
+@cli.result_callback()
+@click.pass_context
+def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: object) -> None:
+  layout = (click_ctx.obj or {}).get("layout")
+  if layout is not None:
+    state.sync_managed_files(layout)
 
 
 cli.add_command(init_cmd, name="init")

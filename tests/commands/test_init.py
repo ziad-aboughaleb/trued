@@ -25,7 +25,7 @@ def _populate_valid_repo(root: Path) -> None:
 
 
 def _bind_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
-  pointer = tmp_path / "state" / "repo_path"
+  state_file = tmp_path / "state" / "state.json"
   saved: list[Path] = []
   fake_home = tmp_path / "homes" / "trued"
 
@@ -34,15 +34,15 @@ def _bind_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, 
 
   def _save(root: Path) -> Path:
     resolved = root.expanduser().resolve()
-    pointer.parent.mkdir(parents=True, exist_ok=True)
-    pointer.write_text(str(resolved), encoding="utf-8")
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(str(resolved), encoding="utf-8")
     saved.append(resolved)
     return resolved
 
   monkeypatch.setattr(pwd, "getpwnam", _getpwnam)
-  monkeypatch.setattr(state, "REPO_POINTER", pointer)
+  monkeypatch.setattr(state, "STATE_FILE", state_file)
   monkeypatch.setattr(state, "save_repo_path", _save)
-  return pointer, saved
+  return state_file, saved
 
 
 def test_init_creates_layout_and_saves_pointer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -85,31 +85,51 @@ def iter_unignored_files(
   root: Path | str = "/",
   *,
   include_symlinks: bool = True,
+  state_managed: frozenset[str] | set[str] = frozenset(),
+  home_root: Path | str = "/home",
 ) -> Iterator[Path]:
-  """Lazily yield unignored leaf paths under `root`, pruning ignored dirs on the fly."""
+  """Lazily yield unignored leaf paths under `root`, plus stale state-tracked paths in home."""
   root_str = Path(root).as_posix()
-  if is_ignored(root_str, rules):
-    return
+  home_str = Path(home_root).as_posix()
+  home_prefix = home_str if home_str.endswith("/") else f"{home_str}/"
+  yielded: set[str] = set()
 
-  stack: list[str] = [root_str]
-  while stack:
-    current = stack.pop()
-    try:
-      with os.scandir(current) as entries:
-        for entry in entries:
-          try:
-            if not include_symlinks and entry.is_symlink():
+  if not is_ignored(root_str, rules):
+    stack: list[str] = [root_str]
+    while stack:
+      current = stack.pop()
+      try:
+        with os.scandir(current) as entries:
+          for entry in entries:
+            try:
+              if not include_symlinks and entry.is_symlink():
+                continue
+              is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
               continue
-            is_dir = entry.is_dir(follow_symlinks=False)
-          except OSError:
-            continue
 
-          if is_ignored(entry.path, rules):
-            continue
+            if is_ignored(entry.path, rules):
+              continue
 
-          if is_dir:
-            stack.append(entry.path)
-          else:
-            yield Path(entry.path)
-    except OSError:
+            if is_dir:
+              stack.append(entry.path)
+            else:
+              yielded.add(entry.path)
+              yield Path(entry.path)
+      except OSError:
+        continue
+
+  root_prefix = root_str if root_str.endswith("/") else f"{root_str}/"
+  for raw in state_managed:
+    if raw in yielded or raw in rules.exact:
       continue
+    if raw != root_str and not raw.startswith(root_prefix):
+      continue
+    in_home = raw == home_str or raw.startswith(home_prefix)
+    if is_ignored(raw, rules) and not in_home:
+      continue
+    path = Path(raw)
+    if not include_symlinks and path.is_symlink():
+      continue
+    if path.exists() or path.is_symlink():
+      yield path
