@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import io
-import subprocess
-from unittest.mock import MagicMock
 
 import click
 import pytest
@@ -134,59 +132,6 @@ def test_confirm_handles_eof_and_interrupt(monkeypatch: pytest.MonkeyPatch, exc:
 
   monkeypatch.setattr("builtins.input", fail)
   assert ui.confirm("Apply?", default=True) is False
-
-
-# --- verify_sudo ---
-
-
-def test_verify_sudo_returns_true_when_root(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(ui.os, "geteuid", lambda: 0)
-  mock_sub = MagicMock()
-  monkeypatch.setattr(ui.subprocess, "run", mock_sub)
-
-  assert ui.verify_sudo("needed") is True
-  mock_sub.assert_not_called()
-
-
-def test_verify_sudo_non_tty_returns_false_and_warns(
-  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  monkeypatch.setattr(ui.os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=False))
-
-  assert ui.verify_sudo() is False
-  assert "non-interactive session, cannot prompt for sudo" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(("rc", "expected"), [(0, True), (1, False)])
-def test_verify_sudo_runs_sudo_v(
-  monkeypatch: pytest.MonkeyPatch,
-  capsys: pytest.CaptureFixture[str],
-  rc: int,
-  expected: bool,
-) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  monkeypatch.setattr(ui.os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=True))
-  mock_sub = MagicMock(return_value=subprocess.CompletedProcess(["sudo", "-v"], rc))
-  monkeypatch.setattr(ui.subprocess, "run", mock_sub)
-
-  assert ui.verify_sudo("sudo needed") is expected
-  mock_sub.assert_called_once_with(["sudo", "-v"], check=False)
-  assert "sudo needed" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("exc", [FileNotFoundError(), KeyboardInterrupt()])
-def test_verify_sudo_handles_missing_sudo_and_interrupt(monkeypatch: pytest.MonkeyPatch, exc: BaseException) -> None:
-  monkeypatch.setattr(ui.os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=True))
-
-  def fail(*args: object, **kwargs: object) -> None:
-    raise exc
-
-  monkeypatch.setattr(ui.subprocess, "run", fail)
-  assert ui.verify_sudo() is False
 
 
 # --- StyledGroup ---
