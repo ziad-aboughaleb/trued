@@ -14,8 +14,12 @@ from trued.common.errors import TruedError
 
 @click.group(cls=ui.StyledGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", prog_name=__app_name__)
-def cli() -> None:
+@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.pass_context
+def cli(click_ctx: click.Context, dry_run: bool) -> None:
   """Minimal, strict, drift-aware declarative system and dotfile manager."""
+  click_ctx.ensure_object(dict)
+  click_ctx.obj["dry_run"] = dry_run
 
 
 # Register subcommands:
