@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -21,17 +22,32 @@ def _snapshot_env(env: dict[str, str] | None) -> dict[str, str] | None:
   return None if env is None else dict(env)
 
 
+class _CommandSequence(Sequence[str]):
+  """Custom Sequence[str] implementation (neither list nor tuple)."""
+
+  def __init__(self, *items: str) -> None:
+    self._items = items
+
+  def __getitem__(self, index: int) -> str:
+    return self._items[index]
+
+  def __len__(self) -> int:
+    return len(self._items)
+
+
 @pytest.mark.parametrize(
   "bad_cmd",
   [
     [],
     (),
+    _CommandSequence(),
     [""],
     ("", "--flag"),
+    _CommandSequence("", "--flag"),
   ],
 )
 def test_empty_or_blank_command_rejected_before_execution(
-  bad_cmd: list[str] | tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+  bad_cmd: Sequence[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
   run_mock = MagicMock()
   monkeypatch.setattr(subprocess, "run", run_mock)
@@ -82,7 +98,7 @@ def test_sudo_wrapping_respects_euid(monkeypatch: pytest.MonkeyPatch) -> None:
   assert seen_cmds[-1] == ["apt-get", "update"]
 
 
-def test_generator_and_sequence_inputs_are_single_pass_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tuple_and_custom_sequence_inputs_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
   seen_cmds: list[list[str]] = []
 
   def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -91,10 +107,11 @@ def test_generator_and_sequence_inputs_are_single_pass_safe(monkeypatch: pytest.
 
   monkeypatch.setattr(subprocess, "run", _fake_run)
 
-  gen = (part for part in ("echo", "hi"))
-  proc = RUN_CMD(gen, capture=True)
-  assert proc.stdout == "ok"
-  assert seen_cmds[-1] == ["echo", "hi"]
+  tuple_proc = RUN_CMD(("echo", "hi"), capture=True)
+  seq_proc = RUN_CMD(_CommandSequence("printf", "%s", "ok"), capture=True)
+
+  assert tuple_proc.stdout == seq_proc.stdout == "ok"
+  assert seen_cmds == [["echo", "hi"], ["printf", "%s", "ok"]]
 
 
 def test_check_false_returns_nonzero_without_raising(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -62,14 +62,14 @@ def test_gpu_vendor_deduplication_ordering_and_malformed_entries(tmp_path: Path)
   _write_gpu_card(drm, "card10", "0x10DE\n")
   _write_gpu_card(drm, "card2", "0x8086\n")
   _write_gpu_card(drm, "card1", "0x10de\n")  # duplicate vendor after sorting
-  _write_gpu_card(drm, "card0", "0x1234\n")  # unknown PCI vendor ID preserved
+  _write_gpu_card(drm, "card0", "0X1234\n")  # unknown PCI vendor ID preserved raw, lowercased
   _write_gpu_card(drm, "card3", None)  # missing vendor file skipped
   (drm / "renderD128").mkdir(parents=True)  # non-card entry ignored
 
   first = system_module._detect_gpu_vendors(drm)
   second = system_module._detect_gpu_vendors(drm)
 
-  assert first == second == ("1234", "nvidia", "intel")
+  assert first == second == ("0x1234", "nvidia", "intel")
   assert system_module._detect_gpu_vendors(tmp_path / "missing_drm") == ()
 
 

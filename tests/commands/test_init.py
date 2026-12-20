@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import pwd
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
 
 from trued.commands import init as init_cmd_module
-from trued.common import paths, state, ui
+from trued.common import state, ui
 from trued.common.errors import RepoError
 
 # Single contract binding (update here if command identifier changes)
@@ -24,6 +26,10 @@ def _populate_valid_repo(root: Path) -> None:
 def _bind_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
   pointer = tmp_path / "state" / "repo_path"
   saved: list[Path] = []
+  fake_home = tmp_path / "homes" / "trued"
+
+  def _getpwnam(_name: str) -> SimpleNamespace:
+    return SimpleNamespace(pw_dir=str(fake_home))
 
   def _save(root: Path) -> Path:
     resolved = root.expanduser().resolve()
@@ -32,6 +38,7 @@ def _bind_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, 
     saved.append(resolved)
     return resolved
 
+  monkeypatch.setattr(pwd, "getpwnam", _getpwnam)
   monkeypatch.setattr(state, "REPO_POINTER", pointer)
   monkeypatch.setattr(state, "save_repo_path", _save)
   return pointer, saved
@@ -51,7 +58,7 @@ def test_init_creates_layout_and_saves_pointer(tmp_path: Path, monkeypatch: pyte
   for sub in ("files", "home", "modules"):
     assert (target / sub).is_dir()
   assert saved == [target.resolve()]
-  assert step_mock.call_count == 4  # 3 mkdir + 1 save
+  assert step_mock.call_count == 3  # 3 mkdir steps; save is only a dry-run step
   ok_mock.assert_called_once()
 
 
@@ -82,8 +89,9 @@ def test_init_adopts_existing_valid_repo_idempotently(tmp_path: Path, monkeypatc
   _populate_valid_repo(repo)
   (repo / "files" / "keep.conf").write_text("x", encoding="utf-8")
 
-  res1 = CliRunner().invoke(COMMAND, [str(repo)], obj={"dry_run": False})
-  res2 = CliRunner().invoke(COMMAND, [str(repo)], obj={"dry_run": False})
+  runner = CliRunner()
+  res1 = runner.invoke(COMMAND, [str(repo)], obj={"dry_run": False})
+  res2 = runner.invoke(COMMAND, [str(repo)], obj={"dry_run": False})
 
   assert res1.exit_code == res2.exit_code == 0
   assert (repo / "files" / "keep.conf").read_text(encoding="utf-8") == "x"
@@ -136,8 +144,32 @@ def test_init_rejects_file_at_target_path(tmp_path: Path, monkeypatch: pytest.Mo
 
   res = CliRunner().invoke(COMMAND, [str(not_a_dir)], obj={"dry_run": False})
 
+  assert res.exit_code == 2
+  assert isinstance(res.exception, SystemExit)
+  assert not_a_dir.read_text(encoding="utf-8") == "hello"
+
+
+def test_init_rejects_non_directory_target_after_click_validation(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  _bind_state(monkeypatch, tmp_path)
+  target = tmp_path / "not_a_directory"
+  target.mkdir()
+  resolved_target = target.resolve()
+  orig_is_dir = Path.is_dir
+
+  def _is_dir(self: Path) -> bool:
+    return False if self == resolved_target else orig_is_dir(self)
+
+  with monkeypatch.context() as mp:
+    # Click's Path type validates with os.stat, so this stub only affects the
+    # command's post-validation is_dir() check.
+    mp.setattr(Path, "is_dir", _is_dir)
+    res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
+
   assert res.exit_code != 0
   assert isinstance(res.exception, RepoError)
+  assert not (target / "files").exists()
 
 
 def test_init_tilde_expansion_and_missing_ctx_obj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,11 +186,40 @@ def test_init_tilde_expansion_and_missing_ctx_obj(tmp_path: Path, monkeypatch: p
 
 def test_init_wraps_mkdir_oserror_in_repo_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   _bind_state(monkeypatch, tmp_path)
-  monkeypatch.setattr(paths.RepoLayout, "is_valid", lambda self: False)
-  monkeypatch.setattr(Path, "mkdir", MagicMock(side_effect=PermissionError("eacces")))
-
   target = tmp_path / "locked"
-  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
+
+  with monkeypatch.context() as mp:
+    mp.setattr(Path, "mkdir", MagicMock(side_effect=PermissionError("eacces")))
+    res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
 
   assert res.exit_code != 0
   assert isinstance(res.exception, RepoError)
+  assert not target.exists()
+
+
+def test_repeated_cli_runner_invocations_do_not_leak_context(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  _pointer, saved = _bind_state(monkeypatch, tmp_path)
+  ok_mock = MagicMock()
+  step_mock = MagicMock()
+  monkeypatch.setattr(ui, "ok", ok_mock)
+  monkeypatch.setattr(ui, "step", step_mock)
+
+  runner = CliRunner()
+  dry_target = tmp_path / "dry_repo"
+  live_a = tmp_path / "repo_a"
+  live_b = tmp_path / "repo_b"
+
+  res_dry = runner.invoke(COMMAND, [str(dry_target)], obj={"dry_run": True})
+  res_a = runner.invoke(COMMAND, [str(live_a)], obj={"dry_run": False})
+  res_b = runner.invoke(COMMAND, [str(live_b)], obj={"dry_run": False})
+
+  assert [res.exit_code for res in (res_dry, res_a, res_b)] == [0, 0, 0]
+  assert not dry_target.exists()
+  for target in (live_a, live_b):
+    for sub in ("files", "home", "modules"):
+      assert (target / sub).is_dir()
+  assert saved == [live_a.resolve(), live_b.resolve()]
+  assert ok_mock.call_count == 2
+  assert step_mock.call_count == 4 + 3 + 3

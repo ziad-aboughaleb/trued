@@ -92,17 +92,79 @@ def test_save_and_load_os_errors_wrap_in_state_error(tmp_path: Path, monkeypatch
   repo = tmp_path / "repo"
   repo.mkdir()
 
-  monkeypatch.setattr(Path, "mkdir", MagicMock(side_effect=PermissionError("no mkdir")))
-  with pytest.raises(StateError):
-    SAVE_REPO_PATH(repo)
+  with monkeypatch.context() as mp:
+    mp.setattr(Path, "mkdir", MagicMock(side_effect=PermissionError("no mkdir")))
+    with pytest.raises(StateError):
+      SAVE_REPO_PATH(repo)
 
+  # The mkdir patch is gone before fixture setup resumes.
   pointer.parent.mkdir(parents=True, exist_ok=True)
   pointer.write_text(str(repo), encoding="utf-8")
 
-  monkeypatch.setattr(Path, "write_text", MagicMock(side_effect=OSError("disk full")))
-  with pytest.raises(StateError):
-    SAVE_REPO_PATH(repo)
+  with monkeypatch.context() as mp:
+    mp.setattr(Path, "write_text", MagicMock(side_effect=OSError("disk full")))
+    with pytest.raises(StateError):
+      SAVE_REPO_PATH(repo)
 
-  monkeypatch.setattr(Path, "read_text", MagicMock(side_effect=OSError("io error")))
-  with pytest.raises(StateError):
+  with monkeypatch.context() as mp:
+    mp.setattr(Path, "read_text", MagicMock(side_effect=OSError("io error")))
+    with pytest.raises(StateError):
+      LOAD_REPO_PATH()
+
+
+def test_symlinked_pointer_reads_and_writes_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  state_dir, pointer = _bind_paths(monkeypatch, tmp_path)
+  state_dir.mkdir(parents=True)
+  backing = tmp_path / "backing-pointer"
+  backing.write_text("", encoding="utf-8")
+  pointer.symlink_to(backing)
+
+  repo = tmp_path / "repo"
+  repo.mkdir()
+
+  assert SAVE_REPO_PATH(repo) == repo.resolve()
+  assert pointer.is_symlink()
+  assert backing.read_text(encoding="utf-8") == str(repo.resolve())
+  assert LOAD_REPO_PATH() == repo.resolve()
+
+
+def test_dangling_looped_or_directory_symlink_pointer_raises_repo_error(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  _state_dir, pointer = _bind_paths(monkeypatch, tmp_path)
+  pointer.parent.mkdir(parents=True, exist_ok=True)
+
+  pointer.symlink_to(tmp_path / "missing-target")
+  with pytest.raises(RepoError):
     LOAD_REPO_PATH()
+
+  pointer.unlink()
+  pointer.symlink_to(pointer)
+  with pytest.raises(RepoError):
+    LOAD_REPO_PATH()
+
+  pointer.unlink()
+  target_dir = tmp_path / "pointer-dir"
+  target_dir.mkdir()
+  pointer.symlink_to(target_dir)
+  with pytest.raises(RepoError):
+    LOAD_REPO_PATH()
+
+
+def test_symlinked_state_dir_writes_pointer_into_real_directory(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  real_state_dir = tmp_path / "real-state"
+  real_state_dir.mkdir()
+  state_link = tmp_path / "state-link"
+  state_link.symlink_to(real_state_dir)
+  pointer = state_link / "repo_path"
+  monkeypatch.setattr(state_module, "STATE_DIR", state_link)
+  monkeypatch.setattr(state_module, "REPO_POINTER", pointer)
+
+  repo = tmp_path / "repo"
+  repo.mkdir()
+
+  assert SAVE_REPO_PATH(repo) == repo.resolve()
+  assert (real_state_dir / "repo_path").is_file()
+  assert LOAD_REPO_PATH() == repo.resolve()

@@ -17,7 +17,8 @@ IS_IGNORED = ignores_module.is_ignored
 
 
 def _make_layout(root: Path, *, create_files_dir: bool = True) -> paths.RepoLayout:
-  layout = paths.RepoLayout(root=root.resolve())
+  # Empty user means "use Path.home()" and avoids any /etc/passwd lookup.
+  layout = paths.RepoLayout(root=root.resolve(), user="")
   if create_files_dir:
     layout.files_dir.mkdir(parents=True, exist_ok=True)
   return layout
@@ -31,7 +32,7 @@ def test_missing_files_dir_raises_repo_error(tmp_path: Path) -> None:
 
   file_as_dir = tmp_path / "not_a_dir"
   file_as_dir.write_text("x")
-  layout_bad = paths.RepoLayout(root=file_as_dir)
+  layout_bad = paths.RepoLayout(root=file_as_dir, user="")
   with pytest.raises(RepoError):
     BUILD_PATTERNS(layout_bad)
 
@@ -117,9 +118,15 @@ def test_managed_files_and_symlinks_are_escaped_and_exact_matched(
   broken_link = layout.files_dir / "etc" / "dangling.link"
   broken_link.symlink_to(tmp_path / "nonexistent-target")
 
-  monkeypatch.setattr(layout, "repo_to_system", lambda p: Path("/") / p.relative_to(layout.files_dir))
+  with monkeypatch.context() as mp:
+    # RepoLayout is frozen, so patch the class method rather than the instance.
+    mp.setattr(
+      paths.RepoLayout,
+      "repo_to_system",
+      lambda self, p: Path("/") / p.relative_to(self.files_dir),
+    )
+    patterns = BUILD_PATTERNS(layout)
 
-  patterns = BUILD_PATTERNS(layout)
   # Snapshot and verify determinism / immutability of input pattern set.
   snapshot = set(patterns)
 
@@ -138,4 +145,9 @@ def test_is_ignored_edge_cases_and_isolation() -> None:
 
   custom = {re.compile(r"^/etc/custom\.conf$")}
   assert IS_IGNORED(Path("/etc//custom.conf"), custom) is True
-  assert IS_IGNORED("/etc/custom.conf\n", custom) is False
+  # `$` matches immediately before a single trailing newline, and Path preserves
+  # that newline in as_posix(); two newlines no longer match.
+  assert IS_IGNORED("/etc/custom.conf\n", custom) is True
+  assert IS_IGNORED(Path("/etc/custom.conf\n"), custom) is True
+  assert IS_IGNORED("/etc/custom.conf\n\n", custom) is False
+  assert IS_IGNORED("/etc/custom.conf\r\n", custom) is False

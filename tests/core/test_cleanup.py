@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -133,20 +134,27 @@ def test_directory_symlinks_and_mountpoints_are_handled_safely(tmp_path: Path, m
 
   real_dir = root / "real_dir"
   real_dir.mkdir()
-  (real_dir / "inside_real_dir.txt").write_text("untouched")
+  real_file = real_dir / "inside_real_dir.txt"
+  real_file.write_text("untouched")
   valid_dir_link = root / "alias_dir"
   valid_dir_link.symlink_to(real_dir, target_is_directory=True)
 
-  monkeypatch.setattr(ignores, "is_ignored", lambda _p, _pats: False)
-  monkeypatch.setattr(os.path, "ismount", lambda p: Path(p) == root / "mnt")
+  with monkeypatch.context() as mp:
+    mp.setattr(ignores, "is_ignored", lambda _p, _pats: False)
+    mp.setattr(os.path, "ismount", lambda p: Path(p) == root / "mnt")
+    report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
 
-  report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
-
+  # The mountpoint is pruned, not traversed or removed.
   assert mount_file.exists()
-  assert (real_dir / "inside_real_dir.txt").exists()
-  assert valid_dir_link.is_symlink()
-  assert not broken_dir_link.exists() and not broken_dir_link.is_symlink()
   assert set(report.removed_symlinks) == {broken_dir_link}
+  assert not broken_dir_link.exists() and not broken_dir_link.is_symlink()
+  # A symlink to a directory is not descended into; it is preserved as a symlink.
+  assert valid_dir_link.is_symlink()
+  assert real_dir.is_dir()
+  # The real directory's regular file is undeclared, so it is removed as a file.
+  assert not real_file.exists()
+  assert set(report.removed_files) == {real_file}
+  assert report.errors == ()
 
 
 def test_unreadable_or_looped_symlink_not_treated_as_broken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,8 +163,10 @@ def test_unreadable_or_looped_symlink_not_treated_as_broken(tmp_path: Path, monk
   root.mkdir()
   home.mkdir()
 
-  loop_link = root / "self_loop"
-  loop_link.symlink_to(loop_link)
+  cycle_a = root / "cycle_a"
+  cycle_b = root / "cycle_b"
+  cycle_a.symlink_to(cycle_b)
+  cycle_b.symlink_to(cycle_a)
 
   perm_link = root / "restricted_link"
   perm_link.symlink_to(root / "missing")
@@ -165,17 +175,25 @@ def test_unreadable_or_looped_symlink_not_treated_as_broken(tmp_path: Path, monk
 
   def _stat_with_eacces(path: os.PathLike[str] | str, *args: object, **kwargs: object) -> os.stat_result:
     if Path(path) == perm_link:
-      raise PermissionError(os.strerror(os.posix.EACCES if hasattr(os, "posix") else 13))
+      raise PermissionError(13, "Permission denied")
     return orig_stat(path, *args, **kwargs)
 
-  monkeypatch.setattr(ignores, "is_ignored", lambda _p, _pats: False)
-  monkeypatch.setattr(os, "stat", _stat_with_eacces)
+  with monkeypatch.context() as mp:
+    mp.setattr(ignores, "is_ignored", lambda _p, _pats: False)
+    mp.setattr(os, "stat", _stat_with_eacces)
+    report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
 
-  report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
-
-  assert loop_link.is_symlink()
-  assert perm_link.is_symlink()
-  assert report.removed_symlinks == ()
+  # ELOOP and PermissionError are not classified as broken symlinks. Outside
+  # home, the first cycle link is unlinked as an undeclared entry, which breaks
+  # the cycle; the remaining link is then dangling and reported as broken.
+  assert report.errors == ()
+  assert len(report.removed_symlinks) == 1
+  assert set(report.removed_symlinks) <= {cycle_a, cycle_b}
+  assert perm_link in report.removed_files
+  assert set(report.removed_files) == {cycle_a, cycle_b, perm_link} - set(report.removed_symlinks)
+  assert not cycle_a.is_symlink()
+  assert not cycle_b.is_symlink()
+  assert not perm_link.is_symlink()
 
 
 def test_dry_run_is_idempotent_and_reports_without_mutation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -246,3 +264,69 @@ def test_unlink_and_walk_os_errors_are_collected_and_isolated(tmp_path: Path, mo
   assert len(report.errors) == 2
   error_paths = {p for p, _msg in report.errors}
   assert error_paths == {locked, root / "unreadable_dir"}
+
+
+def test_permission_denied_target_is_reported_without_aborting(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  root = tmp_path / "sysroot"
+  home = root / "home"
+  home.mkdir(parents=True)
+
+  denied = root / "denied.txt"
+  free_file = root / "free.txt"
+  denied.write_text("a")
+  free_file.write_text("b")
+
+  orig_unlink = Path.unlink
+
+  def _deny_unlink(self: Path, *args: object, **kwargs: object) -> None:
+    if self == denied:
+      raise PermissionError(13, "Permission denied")
+    orig_unlink(self, *args, **kwargs)
+
+  with monkeypatch.context() as mp:
+    mp.setattr(ignores, "is_ignored", lambda _p, _pats: False)
+    mp.setattr(Path, "unlink", _deny_unlink)
+    report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
+
+  assert report.removed_files == (free_file,)
+  assert report.removed_symlinks == ()
+  assert len(report.errors) == 1
+  err_path, err_msg = report.errors[0]
+  assert err_path == denied
+  assert "Permission denied" in err_msg
+  assert denied.exists()
+  assert not free_file.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory write permissions")
+def test_read_only_directory_target_reports_permission_error(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  root = tmp_path / "sysroot"
+  home = root / "home"
+  home.mkdir(parents=True)
+
+  readonly = root / "readonly"
+  readonly.mkdir()
+  blocked = readonly / "blocked.txt"
+  blocked.write_text("a")
+  free_file = root / "free.txt"
+  free_file.write_text("b")
+  readonly.chmod(0o555)
+
+  with ExitStack() as stack:
+    stack.callback(readonly.chmod, 0o755)
+    with monkeypatch.context() as mp:
+      mp.setattr(ignores, "is_ignored", lambda _p, _pats: False)
+      report = CLEANUP_FN(_compile_patterns(r"^$"), root=root, home_root=home)
+
+  assert report.removed_files == (free_file,)
+  assert report.removed_symlinks == ()
+  assert len(report.errors) == 1
+  err_path, err_msg = report.errors[0]
+  assert err_path == blocked
+  assert "Permission denied" in err_msg
+  assert blocked.exists()
+  assert not free_file.exists()

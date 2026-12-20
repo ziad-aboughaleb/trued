@@ -35,7 +35,7 @@ def _make_layout(tmp_path: Path, *, name: str = "alice") -> SimpleNamespace:
 
 
 def test_command_name_contract() -> None:
-  assert COMMAND.name == "cleanup_cmd"
+  assert COMMAND.name == "cleanup"
 
 
 def test_cleanup_cmd_normal_execution_and_dry_run_prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,3 +116,27 @@ def test_propagates_domain_errors_without_swallowing(
   res = CliRunner().invoke(COMMAND, obj={"layout": layout, "dry_run": False})
   assert res.exit_code != 0
   assert type(res.exception) is type(domain_exc)
+
+
+def test_repeated_cli_runner_invocations_keep_per_invocation_context(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  layout = _make_layout(tmp_path)
+  report = SimpleNamespace(removed_files=(), removed_symlinks=(), errors=())
+  run_mock = MagicMock(return_value=report)
+  monkeypatch.setattr(cleanup_cmd_module.ignores, "build_ignore_patterns", lambda _layout: {MagicMock()})
+  monkeypatch.setattr(cleanup_cmd_module.cleanup, "cleanup_filesystem", run_mock)
+
+  runner = CliRunner()
+  results = [
+    runner.invoke(COMMAND, obj={"layout": layout, "dry_run": False}),
+    runner.invoke(COMMAND, obj={"layout": layout, "dry_run": True}),
+    runner.invoke(COMMAND, obj={"layout": layout}),
+  ]
+
+  assert [res.exit_code for res in results] == [0, 0, 0]
+  assert run_mock.call_count == 3
+  assert [call.kwargs["dry_run"] for call in run_mock.call_args_list] == [False, True, False]
+  for call in run_mock.call_args_list:
+    assert call.args[0] is not None
+    assert call.kwargs["home_root"] == layout.home_path
