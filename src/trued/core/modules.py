@@ -1,106 +1,67 @@
-"""Python module loading and aggregation."""
+"""Load and execute user modules from layout.modules_dir."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+import importlib.util
 from pathlib import Path
-from types import MappingProxyType
+from typing import Any
 
+import trued
+from trued.common import paths
 from trued.common.errors import RepoError
-from trued.common.paths import RepoLayout
+from trued.common.system import SystemFacts
 
-Hook = Callable[[], None]
-ChangeHookMap = Mapping[str, Hook]
-
-
-@dataclass(frozen=True, slots=True)
-class Module:
-  """A declarative module loaded from modules/*.py."""
-
-  name: str
-  path: Path
-  packages: tuple[str, ...] = ()
-  units: tuple[str, ...] = ()
-  user_units: tuple[str, ...] = ()
-  change_hooks: ChangeHookMap = field(default_factory=lambda: MappingProxyType({}))
-  post_hooks: tuple[Hook, ...] = ()
+EXPORTED_KEYS: tuple[str, ...] = (
+  "PACKAGES",
+  "SYSTEM_UNITS",
+  "USER_UNITS",
+  "CHANGE_HOOKS",
+  "POST_HOOKS",
+)
 
 
-@dataclass(frozen=True, slots=True)
-class ModuleSet:
-  """Aggregated declarations across all loaded modules."""
-
-  modules: tuple[Module, ...] = field(default_factory=tuple)
-
-  @property
-  def packages(self) -> frozenset[str]:
-    return frozenset(p for m in self.modules for p in m.packages)
-
-  @property
-  def units(self) -> frozenset[str]:
-    return frozenset(u for m in self.modules for u in m.units)
-
-  @property
-  def user_units(self) -> frozenset[str]:
-    return frozenset(u for m in self.modules for u in m.user_units)
-
-  @property
-  def change_hooks(self) -> dict[str, tuple[Hook, ...]]:
-    merged: dict[str, list[Hook]] = {}
-    for mod in self.modules:
-      for file_path, hook in mod.change_hooks.items():
-        merged.setdefault(file_path, []).append(hook)
-    return {k: tuple(v) for k, v in merged.items()}
-
-  @property
-  def post_hooks(self) -> tuple[Hook, ...]:
-    return tuple(h for m in self.modules for h in m.post_hooks)
+def _build_globals(layout: paths.RepoLayout, facts: SystemFacts) -> dict[str, Any]:
+  return {
+    "__app_name__": trued.__app_name__,
+    "__version__": trued.__version__,
+    "__repo_root__": layout.root,
+    "__user__": facts.user,
+    "__hostname__": facts.hostname,
+    "__cpu_vendor__": facts.cpu_vendor,
+    "__gpu_vendors__": facts.gpu_vendors,
+    "__is_laptop__": facts.is_laptop,
+  }
 
 
-def _str_tuple(raw: object, attr: str, path: Path) -> tuple[str, ...]:
-  if raw is None:
-    return ()
-  if not isinstance(raw, (list, tuple, set, frozenset)) or not all(isinstance(v, str) for v in raw):
-    raise RepoError(f"Invalid {attr} in {path}: expected a sequence of strings.")
-  return tuple(dict.fromkeys(raw))
+def _execute_module(path: Path, injected: dict[str, Any]) -> Any:
+  """Load a single module file with injected globals already present."""
+  spec = importlib.util.spec_from_file_location(f"trued_user_module_{path.stem}", path)
+  if spec is None or spec.loader is None:
+    raise RepoError(f"Cannot load module: {path}")
+
+  module = importlib.util.module_from_spec(spec)
+  module.__dict__.update(injected)
+  spec.loader.exec_module(module)
+  return module
 
 
-def _hook_tuple(raw: object, attr: str, path: Path) -> tuple[Hook, ...]:
-  if raw is None:
-    return ()
-  if not isinstance(raw, (list, tuple)) or not all(callable(v) for v in raw):
-    raise RepoError(f"Invalid {attr} in {path}: expected a list/tuple of callables.")
-  return tuple(raw)
+def load_modules(layout: paths.RepoLayout, facts: SystemFacts) -> dict[str, list[Any]]:
+  """Execute all modules in modules_dir and return combined configuration dicts."""
+  modules_dir = layout.modules_dir
+  if not modules_dir.is_dir():
+    raise RepoError(f"Missing modules directory: {modules_dir}")
 
+  combined: dict[str, list[Any]] = {key: [] for key in EXPORTED_KEYS}
+  injected = _build_globals(layout, facts)
 
-def _change_hook_map(raw: object, attr: str, path: Path) -> ChangeHookMap:
-  if raw is None:
-    return MappingProxyType({})
-  if not isinstance(raw, Mapping) or not all(isinstance(k, str) and callable(v) for k, v in raw.items()):
-    raise RepoError(f"Invalid {attr} in {path}: expected a dict mapping str -> callable.")
-  return MappingProxyType(dict(raw))
+  for module_path in sorted(modules_dir.glob("*.py")):
+    if module_path.name.startswith("_"):
+      continue
 
+    module = _execute_module(module_path, injected)
+    for key in EXPORTED_KEYS:
+      value = getattr(module, key, None)
+      if value:
+        combined[key].extend(value)
 
-def load_module(path: Path, namespace: Mapping[str, object]) -> Module:
-  """Build a Module from an already-evaluated module namespace."""
-  return Module(
-    name=path.stem,
-    path=path,
-    packages=_str_tuple(namespace.get("PACKAGES"), "PACKAGES", path),
-    units=_str_tuple(namespace.get("SYSTEMD_UNITS"), "SYSTEMD_UNITS", path),
-    user_units=_str_tuple(namespace.get("SYSTEMD_USER_UNITS"), "SYSTEMD_USER_UNITS", path),
-    change_hooks=_change_hook_map(namespace.get("CHANGE_HOOKS"), "CHANGE_HOOKS", path),
-    post_hooks=_hook_tuple(namespace.get("POST_HOOKS"), "POST_HOOKS", path),
-  )
-
-
-def list_module_paths(layout: RepoLayout) -> list[Path]:
-  """Return sorted module files in layout.modules_dir, or raise if empty."""
-  if not layout.modules_dir.is_dir():
-    raise RepoError(f"Missing modules directory: {layout.modules_dir}")
-
-  paths = sorted(p for p in layout.modules_dir.glob("*.py") if not p.name.startswith("_"))
-  if not paths:
-    raise RepoError(f"Modules directory is empty: {layout.modules_dir}")
-  return paths
+  return combined
