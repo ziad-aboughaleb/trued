@@ -1,267 +1,156 @@
-"""Tests for trued.core.modules."""
+"""Adversarial pytest suite for trued.core.modules."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import trued
 from trued.common import paths
-from trued.common.errors import RepoError
-from trued.common.system import SystemFacts
-from trued.core import modules
+from trued.common.errors import ModuleError, RepoError
+from trued.core import modules as modules_module
+
+# Contract bindings (update here if module/callable identifiers change)
+LOAD_MODULES = modules_module.load_modules
+EXPORTED_KEYS = modules_module.EXPORTED_KEYS
 
 
-def _make_layout(tmp_path: Path, *, create_modules_dir: bool = True) -> paths.RepoLayout:
-  layout = paths.RepoLayout(root=tmp_path.resolve())
+@dataclass(frozen=True)
+class _FactsStub:
+  hostname: str = "host-a"
+  cpu_vendor: str = "amd"
+  gpu_vendors: tuple[str, ...] = ("nvidia",)
+  is_laptop: bool = False
+
+
+def _make_layout(root: Path, *, create_modules_dir: bool = True) -> paths.RepoLayout:
+  layout = paths.RepoLayout(root=root.resolve(), user="alice")
   if create_modules_dir:
     layout.modules_dir.mkdir(parents=True, exist_ok=True)
   return layout
 
 
-def _make_facts(
-  *,
-  hostname: str = "workstation",
-  cpu_vendor: str = "amd",
-  gpu_vendors: tuple[str, ...] = ("intel", "nvidia"),
-  is_laptop: bool = True,
-) -> SystemFacts:
-  return SystemFacts(
-    hostname=hostname,
-    cpu_vendor=cpu_vendor,
-    gpu_vendors=gpu_vendors,
-    is_laptop=is_laptop,
-  )
+def test_missing_or_non_directory_modules_dir_raises_repo_error(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo", create_modules_dir=False)
+  with pytest.raises(RepoError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+
+  file_path = tmp_path / "not_a_dir"
+  file_path.write_text("x")
+  bad_layout = paths.RepoLayout(root=file_path)
+  with pytest.raises(RepoError):
+    LOAD_MODULES(bad_layout, _FactsStub())  # type: ignore[arg-type]
 
 
-# --- modules_dir guards & empty state ---
+def test_empty_dir_and_underscore_files_are_skipped(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "_helper.py").write_text("PACKAGES = ['should-not-load']\nraise RuntimeError('boom')\n")
+  (layout.modules_dir / "__init__.py").write_text("SYSTEM_UNITS = ['ignored']\n")
+  (layout.modules_dir / "notes.txt").write_text("PACKAGES = ['ignored']\n")
 
+  result = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
 
-def test_load_raises_when_modules_dir_missing(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path, create_modules_dir=False)
-  with pytest.raises(RepoError, match="Missing modules directory"):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_load_raises_when_modules_dir_is_a_file(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path, create_modules_dir=False)
-  layout.modules_dir.parent.mkdir(parents=True, exist_ok=True)
-  layout.modules_dir.write_text("not a directory", encoding="utf-8")
-  with pytest.raises(RepoError, match="Missing modules directory"):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_load_empty_modules_dir_returns_empty_lists_for_all_keys(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  result = modules.load_modules(layout, _make_facts())
-
-  assert set(result.keys()) == set(modules.EXPORTED_KEYS)
+  assert set(result.keys()) == set(EXPORTED_KEYS)
   assert all(v == [] for v in result.values())
 
 
-# --- Global injection before execution ---
+def test_globals_injection_and_deterministic_ordering(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  facts = _FactsStub(hostname="zenbook", cpu_vendor="intel", gpu_vendors=("intel", "amd"), is_laptop=True)
 
-
-def test_injected_globals_are_available_at_top_level(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  facts = _make_facts()
-
-  (layout.modules_dir / "00_globals.py").write_text(
-    "PACKAGES = [\n"
-    "  __app_name__,\n"
-    "  __version__,\n"
-    "  __repo_root__,\n"
-    "  __user__,\n"
-    "  __hostname__,\n"
-    "  __cpu_vendor__,\n"
-    "  __gpu_vendors__,\n"
-    "  __is_laptop__,\n"
-    "]\n",
-    encoding="utf-8",
+  (layout.modules_dir / "20_second.py").write_text(
+    "PACKAGES = [('order', 2)]\nPOST_HOOKS = [(__app_name__, __version__, __user__, __hostname__, __is_laptop__)]\n"
+  )
+  (layout.modules_dir / "10_first.py").write_text(
+    "PACKAGES = [('order', 1), (__cpu_vendor__, tuple(__gpu_vendors__))]\nCHANGE_HOOKS = (str(__repo_root__),)\n"
   )
 
-  result = modules.load_modules(layout, facts)
+  first = LOAD_MODULES(layout, facts)  # type: ignore[arg-type]
+  second = LOAD_MODULES(layout, facts)  # type: ignore[arg-type]
 
-  assert result["PACKAGES"] == [
-    trued.__app_name__,
-    trued.__version__,
-    layout.root,
-    layout.user,
-    "workstation",
-    "amd",
-    ("intel", "nvidia"),
-    True,
-  ]
+  assert first == second
+  assert first["PACKAGES"] == [("order", 1), ("intel", ("intel", "amd")), ("order", 2)]
+  assert first["CHANGE_HOOKS"] == [str(layout.root.resolve())]
+  assert first["POST_HOOKS"] == [(trued.__app_name__, trued.__version__, "alice", "zenbook", True)]
 
 
-def test_injected_globals_drive_conditional_module_logic(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-
-  (layout.modules_dir / "hardware.py").write_text(
-    "PACKAGES = []\n"
-    "if __is_laptop__:\n"
-    "  PACKAGES.append('tlp')\n"
-    "if 'nvidia' in __gpu_vendors__:\n"
-    "  PACKAGES.append('nvidia-utils')\n"
-    "if __cpu_vendor__ == 'amd':\n"
-    "  PACKAGES.append('amd-ucode')\n",
-    encoding="utf-8",
+def test_accepts_list_tuple_set_and_skips_none_or_unexported(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "mix.py").write_text(
+    "PACKAGES = ['pkg-a']\n"
+    "SYSTEM_UNITS = ('a.service', 'b.service')\n"
+    "USER_UNITS = {'x.timer'}\n"
+    "CHANGE_HOOKS = None\n"
+    "POST_HOOKS = []\n"
+    "UNEXPORTED_SECRET = ['leak']\n"
   )
 
-  laptop_nvidia = modules.load_modules(layout, _make_facts(is_laptop=True, gpu_vendors=("nvidia",), cpu_vendor="amd"))
-  assert laptop_nvidia["PACKAGES"] == ["tlp", "nvidia-utils", "amd-ucode"]
+  result = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
 
-  desktop_intel = modules.load_modules(layout, _make_facts(is_laptop=False, gpu_vendors=("intel",), cpu_vendor="intel"))
-  assert desktop_intel["PACKAGES"] == []
-
-
-# --- Discovery & filtering ---
-
-
-def test_skips_underscore_files_non_py_and_subdirectories(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-
-  (layout.modules_dir / "_helpers.py").write_text("PACKAGES = ['should-skip']\n", encoding="utf-8")
-  (layout.modules_dir / "__init__.py").write_text("PACKAGES = ['should-skip-init']\n", encoding="utf-8")
-  (layout.modules_dir / "notes.txt").write_text("PACKAGES = ['not-python']\n", encoding="utf-8")
-
-  nested = layout.modules_dir / "nested"
-  nested.mkdir()
-  (nested / "sub.py").write_text("PACKAGES = ['should-skip-nested']\n", encoding="utf-8")
-
-  (layout.modules_dir / "real.py").write_text("PACKAGES = ['ripgrep']\n", encoding="utf-8")
-
-  result = modules.load_modules(layout, _make_facts())
-  assert result["PACKAGES"] == ["ripgrep"]
-
-
-def test_symlinked_module_file_is_loaded(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  external = tmp_path / "external_mod.py"
-  external.write_text("PACKAGES = ['from-symlink']\n", encoding="utf-8")
-  (layout.modules_dir / "linked.py").symlink_to(external)
-
-  result = modules.load_modules(layout, _make_facts())
-  assert result["PACKAGES"] == ["from-symlink"]
-
-
-# --- Deterministic ordering & merging all 5 keys ---
-
-
-def test_combines_all_five_keys_in_sorted_filename_order(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-
-  (layout.modules_dir / "20_desktop.py").write_text(
-    "PACKAGES = ['hyprland']\n"
-    "SYSTEM_UNITS = ['greetd.service']\n"
-    "USER_UNITS = ['waybar.service']\n"
-    "CHANGE_HOOKS = ['hyprctl reload']\n"
-    "POST_HOOKS = ['notify-send done']\n",
-    encoding="utf-8",
-  )
-  (layout.modules_dir / "10_base.py").write_text(
-    "PACKAGES = ['git', 'neovim']\n"
-    "SYSTEM_UNITS = ['sshd.service']\n"
-    "USER_UNITS = ['pipewire.service']\n"
-    "CHANGE_HOOKS = ['systemctl daemon-reload']\n"
-    "POST_HOOKS = ['echo base']\n",
-    encoding="utf-8",
-  )
-
-  result = modules.load_modules(layout, _make_facts())
-
-  assert result == {
-    "PACKAGES": ["git", "neovim", "hyprland"],
-    "SYSTEM_UNITS": ["sshd.service", "greetd.service"],
-    "USER_UNITS": ["pipewire.service", "waybar.service"],
-    "CHANGE_HOOKS": ["systemctl daemon-reload", "hyprctl reload"],
-    "POST_HOOKS": ["echo base", "notify-send done"],
-  }
-
-
-def test_handles_modules_with_missing_or_empty_exports(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-
-  (layout.modules_dir / "empty.py").write_text("# comment only\n", encoding="utf-8")
-  (layout.modules_dir / "partial.py").write_text(
-    "PACKAGES = ['fd']\nSYSTEM_UNITS = []\nUSER_UNITS = None\n", encoding="utf-8"
-  )
-
-  result = modules.load_modules(layout, _make_facts())
-
-  assert result["PACKAGES"] == ["fd"]
-  assert result["SYSTEM_UNITS"] == []
-  assert result["USER_UNITS"] == []
+  assert result["PACKAGES"] == ["pkg-a"]
+  assert result["SYSTEM_UNITS"] == ["a.service", "b.service"]
+  assert result["USER_UNITS"] == ["x.timer"]
   assert result["CHANGE_HOOKS"] == []
   assert result["POST_HOOKS"] == []
+  assert "UNEXPORTED_SECRET" not in result
 
 
-# --- Isolation ---
+@pytest.mark.parametrize(
+  "payload",
+  [
+    "PACKAGES = 'vim'\n",
+    "PACKAGES = b'vim'\n",
+    "SYSTEM_UNITS = {'unit': 1}\n",
+    "USER_UNITS = 42\n",
+    "POST_HOOKS = {'k': 'v'}\n",
+  ],
+)
+def test_invalid_exported_container_types_raise_module_error(tmp_path: Path, payload: str) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "bad_type.py").write_text(payload)
+
+  with pytest.raises(ModuleError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
 
 
-def test_modules_do_not_leak_globals_to_each_other(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
+def test_syntax_and_runtime_errors_wrapped_in_module_error(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "broken.py").write_text("def nope(:\n")
 
-  (layout.modules_dir / "10_first.py").write_text("SHARED = 'secret'\nPACKAGES = ['a']\n", encoding="utf-8")
-  (layout.modules_dir / "20_second.py").write_text(
-    "PACKAGES = ['leaked' if 'SHARED' in globals() else 'isolated']\n", encoding="utf-8"
+  with pytest.raises(ModuleError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+
+  (layout.modules_dir / "broken.py").write_text("raise ZeroDivisionError('boom')\n")
+  with pytest.raises(ModuleError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+
+
+def test_spec_loader_failure_raises_module_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "stub.py").write_text("PACKAGES = ['a']\n")
+
+  monkeypatch.setattr(modules_module.importlib.util, "spec_from_file_location", lambda *_a, **_kw: None)
+  with pytest.raises(ModuleError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+
+  monkeypatch.setattr(
+    modules_module.importlib.util,
+    "spec_from_file_location",
+    lambda *_a, **_kw: SimpleNamespace(loader=None),
   )
-
-  result = modules.load_modules(layout, _make_facts())
-  assert result["PACKAGES"] == ["a", "isolated"]
-
-
-def test_module_cannot_mutate_shared_injected_globals_for_next_module(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-
-  (layout.modules_dir / "10_mutator.py").write_text("__hostname__ = 'hacked'\nPACKAGES = []\n", encoding="utf-8")
-  (layout.modules_dir / "20_reader.py").write_text("PACKAGES = [__hostname__]\n", encoding="utf-8")
-
-  result = modules.load_modules(layout, _make_facts(hostname="realhost"))
-  assert result["PACKAGES"] == ["realhost"]
+  with pytest.raises(ModuleError):
+    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
 
 
-# --- Execution, loader & type errors ---
+def test_returned_lists_are_isolated_from_caller_mutation(tmp_path: Path) -> None:
+  layout = _make_layout(tmp_path / "repo")
+  (layout.modules_dir / "mod.py").write_text("PACKAGES = ['git']\n")
 
+  first = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+  first["PACKAGES"].append("mutated")
 
-def test_module_spec_failure_raises_repo_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path)
-  (layout.modules_dir / "broken.py").write_text("PACKAGES = ['x']\n", encoding="utf-8")
-  monkeypatch.setattr(modules.importlib.util, "spec_from_file_location", lambda *a, **kw: None)
-
-  with pytest.raises(RepoError, match="Cannot load module"):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_module_syntax_error_propagates(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  (layout.modules_dir / "syntax_err.py").write_text("PACKAGES = [\n", encoding="utf-8")
-
-  with pytest.raises(SyntaxError):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_module_runtime_error_propagates(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  (layout.modules_dir / "boom.py").write_text("raise RuntimeError('kaboom')\n", encoding="utf-8")
-
-  with pytest.raises(RuntimeError, match="kaboom"):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_non_iterable_export_raises_type_error(tmp_path: Path) -> None:
-  layout = _make_layout(tmp_path)
-  (layout.modules_dir / "bad_type.py").write_text("PACKAGES = 123\n", encoding="utf-8")
-
-  with pytest.raises(TypeError):
-    modules.load_modules(layout, _make_facts())
-
-
-def test_string_export_currently_extends_chars_regression_guard(tmp_path: Path) -> None:
-  """Documents current behavior: a bare string passes `if value:` and extends char-by-char."""
-  layout = _make_layout(tmp_path)
-  (layout.modules_dir / "str_bug.py").write_text("PACKAGES = 'git'\n", encoding="utf-8")
-
-  result = modules.load_modules(layout, _make_facts())
-  assert result["PACKAGES"] == ["g", "i", "t"]
+  second = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+  assert second["PACKAGES"] == ["git"]

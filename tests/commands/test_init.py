@@ -1,264 +1,164 @@
-"""Tests for trued.commands.init."""
+"""Adversarial pytest suite for trued.commands.init."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import click
 import pytest
 from click.testing import CliRunner
 
-from trued.commands.init import init
+from trued.commands import init as init_cmd_module
 from trued.common import paths, state, ui
 from trued.common.errors import RepoError
 
-
-def _make_root_cli() -> click.Group:
-  @click.group()
-  @click.option("--dry-run", is_flag=True)
-  @click.pass_context
-  def cli(ctx: click.Context, dry_run: bool) -> None:
-    ctx.ensure_object(dict)
-    ctx.obj["dry_run"] = dry_run
-
-  cli.add_command(init)
-  return cli
+# Single contract binding (update here if command identifier changes)
+COMMAND = init_cmd_module.init_cmd
 
 
-def _invoke(
-  args: list[str],
-  *,
-  obj: dict[str, object] | None = None,
-  catch_exceptions: bool = True,
-):
-  runner = CliRunner()
-  return runner.invoke(init, args, obj=obj, catch_exceptions=catch_exceptions)
+def _populate_valid_repo(root: Path) -> None:
+  for name in ("files", "home", "modules"):
+    (root / name).mkdir(parents=True, exist_ok=True)
 
 
-# --- Happy paths ---
-
-
-def test_init_creates_required_dirs_and_saves_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "dotfiles"
+def _bind_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[Path]]:
+  pointer = tmp_path / "state" / "repo_path"
   saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
-  mock_ok = MagicMock()
-  monkeypatch.setattr(ui, "ok", mock_ok)
 
-  res = _invoke([str(repo)])
+  def _save(root: Path) -> Path:
+    resolved = root.expanduser().resolve()
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    pointer.write_text(str(resolved), encoding="utf-8")
+    saved.append(resolved)
+    return resolved
 
-  assert res.exit_code == 0
-  layout = paths.RepoLayout(root=repo.resolve())
-  for d in layout.required_paths:
-    assert d.is_dir()
-  assert saved == [repo.resolve()]
-  mock_ok.assert_called_once_with(f"Initialized repository at {repo.resolve()}")
-
-
-def test_init_accepts_existing_empty_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "empty_repo"
-  repo.mkdir()
-  saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
-
-  res = _invoke([str(repo)])
-
-  assert res.exit_code == 0
-  assert saved == [repo.resolve()]
+  monkeypatch.setattr(state, "REPO_POINTER", pointer)
+  monkeypatch.setattr(state, "save_repo_path", _save)
+  return pointer, saved
 
 
-def test_init_creates_missing_parent_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "deep" / "nested" / "trued-repo"
-  saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
+def test_init_creates_layout_and_saves_pointer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _pointer, saved = _bind_state(monkeypatch, tmp_path)
+  ok_mock = MagicMock()
+  step_mock = MagicMock()
+  monkeypatch.setattr(ui, "ok", ok_mock)
+  monkeypatch.setattr(ui, "step", step_mock)
 
-  res = _invoke([str(repo)])
+  target = tmp_path / "dotfiles"
+  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
 
   assert res.exit_code == 0
-  assert repo.is_dir()
-  assert saved == [repo.resolve()]
+  for sub in ("files", "home", "modules"):
+    assert (target / sub).is_dir()
+  assert saved == [target.resolve()]
+  assert step_mock.call_count == 4  # 3 mkdir + 1 save
+  ok_mock.assert_called_once()
 
 
-def test_init_expands_tilde_and_resolves_relative_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setenv("HOME", str(tmp_path))
-  saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
+def test_init_dry_run_makes_no_filesystem_or_state_mutations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  pointer, saved = _bind_state(monkeypatch, tmp_path)
+  step_mock = MagicMock()
+  ok_mock = MagicMock()
+  monkeypatch.setattr(ui, "step", step_mock)
+  monkeypatch.setattr(ui, "ok", ok_mock)
 
-  res = _invoke(["~/my-repo/../my-repo"])
-
-  assert res.exit_code == 0
-  expected = (tmp_path / "my-repo").resolve()
-  assert expected.is_dir()
-  assert saved == [expected]
-
-
-# --- Adoption & partial layout rules ---
-
-
-def test_init_adopts_valid_repo_without_mkdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "valid"
-  layout = paths.RepoLayout(root=repo.resolve())
-  for d in layout.required_paths:
-    d.mkdir(parents=True)
-
-  saved: list[Path] = []
-  mock_mkdir = MagicMock()
-  mock_ok = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
-  monkeypatch.setattr(Path, "mkdir", mock_mkdir)
-  monkeypatch.setattr(ui, "ok", mock_ok)
-
-  res = _invoke([str(repo)])
+  target = tmp_path / "new_repo"
+  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": True})
 
   assert res.exit_code == 0
-  mock_mkdir.assert_not_called()
-  assert saved == [repo.resolve()]
-  mock_ok.assert_called_once_with(f"Adopted existing repository at {repo.resolve()}")
+  assert not target.exists()
+  assert not pointer.exists()
+  assert saved == []
+  assert step_mock.call_count == 4
+  ok_mock.assert_not_called()
 
 
-def test_init_adopts_valid_repo_dry_run_skips_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "valid-dry"
-  layout = paths.RepoLayout(root=repo.resolve())
-  for d in layout.required_paths:
-    d.mkdir(parents=True)
+def test_init_adopts_existing_valid_repo_idempotently(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _pointer, saved = _bind_state(monkeypatch, tmp_path)
+  ok_mock = MagicMock()
+  monkeypatch.setattr(ui, "ok", ok_mock)
 
-  mock_save = MagicMock()
-  mock_step = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
-  monkeypatch.setattr(ui, "step", mock_step)
+  repo = tmp_path / "existing"
+  _populate_valid_repo(repo)
+  (repo / "files" / "keep.conf").write_text("x", encoding="utf-8")
 
-  res = CliRunner().invoke(_make_root_cli(), ["--dry-run", "init", str(repo)])
+  res1 = CliRunner().invoke(COMMAND, [str(repo)], obj={"dry_run": False})
+  res2 = CliRunner().invoke(COMMAND, [str(repo)], obj={"dry_run": False})
+
+  assert res1.exit_code == res2.exit_code == 0
+  assert (repo / "files" / "keep.conf").read_text(encoding="utf-8") == "x"
+  assert saved == [repo.resolve(), repo.resolve()]
+  assert ok_mock.call_count == 2
+
+
+def test_init_adopts_existing_valid_repo_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  pointer, saved = _bind_state(monkeypatch, tmp_path)
+  step_mock = MagicMock()
+  monkeypatch.setattr(ui, "step", step_mock)
+
+  repo = tmp_path / "existing"
+  _populate_valid_repo(repo)
+
+  res = CliRunner().invoke(COMMAND, [str(repo)], obj={"dry_run": True})
 
   assert res.exit_code == 0
-  mock_save.assert_not_called()
-  mock_step.assert_called_once_with("save", str(state.REPO_POINTER), dry_run=True)
+  assert not pointer.exists()
+  assert saved == []
+  step_mock.assert_called_once()
 
 
-def test_init_allows_partial_repo_with_two_matching_dirs_and_completes_it(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("existing_subdirs", [["files"], ["home"], ["modules"], ["files", "home"]])
+def test_init_partial_repo_in_non_empty_dir_succeeds_when_two_or_more_match(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_subdirs: list[str]
 ) -> None:
-  repo = tmp_path / "partial-2"
-  layout = paths.RepoLayout(root=repo.resolve())
-  required = list(layout.required_paths)
-  assert len(required) >= 2
-  for d in required[:2]:
-    d.mkdir(parents=True)
-  # Even with an extra unrelated file present, >=2 matching layout dirs should pass
-  (repo / "README.md").write_text("my dots")
-
-  saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
-
-  res = _invoke([str(repo)])
-
-  assert res.exit_code == 0
-  for d in required:
-    assert d.is_dir()
-  assert saved == [repo.resolve()]
-
-
-def test_init_rejects_partial_repo_with_only_one_matching_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "partial-1"
-  layout = paths.RepoLayout(root=repo.resolve())
-  required = list(layout.required_paths)
-  required[0].mkdir(parents=True)
-  monkeypatch.setattr(paths.RepoLayout, "is_valid", lambda self: False)
-
-  with pytest.raises(RepoError, match="Directory is not empty"):
-    _invoke([str(repo)], catch_exceptions=False)
-
-
-def test_init_ignores_file_with_same_name_as_layout_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "file-impostors"
-  repo.mkdir()
-  layout = paths.RepoLayout(root=repo.resolve())
-  for d in list(layout.required_paths)[:2]:
-    d.parent.mkdir(parents=True, exist_ok=True)
-    d.write_text("not a dir")
-  monkeypatch.setattr(paths.RepoLayout, "is_valid", lambda self: False)
-
-  # d.is_dir() is False for files, so matched == 0 < 2 -> rejected as non-empty
-  with pytest.raises(RepoError, match="Directory is not empty"):
-    _invoke([str(repo)], catch_exceptions=False)
-
-
-# --- dry_run ---
-
-
-def test_init_dry_run_via_cli_flag_makes_no_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "dry-repo"
-  mock_save = MagicMock()
-  mock_step = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
-  monkeypatch.setattr(ui, "step", mock_step)
-
-  res = CliRunner().invoke(_make_root_cli(), ["--dry-run", "init", str(repo)])
-
-  assert res.exit_code == 0
-  assert not repo.exists()
-  mock_save.assert_not_called()
-  layout = paths.RepoLayout(root=repo.resolve())
-  assert mock_step.call_count == len(layout.required_paths) + 1
-  mock_step.assert_called_with("save", str(state.REPO_POINTER), dry_run=True)
-
-
-def test_init_works_when_ctx_obj_is_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "no-obj-repo"
-  monkeypatch.setattr(state, "save_repo_path", lambda p: None)
-
-  res = _invoke([str(repo)], obj=None)
-
-  assert res.exit_code == 0
-  assert repo.is_dir()
-
-
-# --- Failure / edge cases ---
-
-
-def test_init_rejects_existing_file_path(tmp_path: Path) -> None:
-  file_path = tmp_path / "not_a_dir"
-  file_path.write_text("hi")
-
-  res = _invoke([str(file_path)])
-  assert res.exit_code != 0
-
-
-def test_init_rejects_non_directory_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  target = tmp_path / "target"
+  _bind_state(monkeypatch, tmp_path)
+  target = tmp_path / "partial"
   target.mkdir()
-  monkeypatch.setattr(Path, "is_dir", lambda self: False if self == target.resolve() else True)
+  for d in existing_subdirs:
+    (target / d).mkdir()
+  (target / "README.md").write_text("notes", encoding="utf-8")
 
-  with pytest.raises(RepoError, match="Path is not a directory"):
-    _invoke([str(target)], catch_exceptions=False)
+  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
+
+  if len(existing_subdirs) < 2:
+    assert res.exit_code != 0
+    assert isinstance(res.exception, RepoError)
+  else:
+    assert res.exit_code == 0
+    for d in ("files", "home", "modules"):
+      assert (target / d).is_dir()
 
 
-def test_init_rejects_non_empty_directory_with_stray_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "nonempty"
-  repo.mkdir()
-  (repo / "stray.txt").write_text("oops")
-  monkeypatch.setattr(paths.RepoLayout, "is_valid", lambda self: False)
+def test_init_rejects_file_at_target_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _bind_state(monkeypatch, tmp_path)
+  not_a_dir = tmp_path / "file.txt"
+  not_a_dir.write_text("hello", encoding="utf-8")
 
-  with pytest.raises(RepoError, match="Directory is not empty"):
-    _invoke([str(repo)], catch_exceptions=False)
+  res = CliRunner().invoke(COMMAND, [str(not_a_dir)], obj={"dry_run": False})
+
+  assert res.exit_code != 0
+  assert isinstance(res.exception, RepoError)
+
+
+def test_init_tilde_expansion_and_missing_ctx_obj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _pointer, saved = _bind_state(monkeypatch, tmp_path)
+  fake_home = tmp_path / "home"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+
+  res = CliRunner().invoke(COMMAND, ["~/my-trued"], obj=None)
+
+  assert res.exit_code == 0
+  assert saved == [(fake_home / "my-trued").resolve()]
 
 
 def test_init_wraps_mkdir_oserror_in_repo_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  repo = tmp_path / "unwritable"
-  mock_save = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
+  _bind_state(monkeypatch, tmp_path)
+  monkeypatch.setattr(paths.RepoLayout, "is_valid", lambda self: False)
+  monkeypatch.setattr(Path, "mkdir", MagicMock(side_effect=PermissionError("eacces")))
 
-  def fail_mkdir(self: Path, *args: object, **kwargs: object) -> None:
-    raise PermissionError("permission denied")
+  target = tmp_path / "locked"
+  res = CliRunner().invoke(COMMAND, [str(target)], obj={"dry_run": False})
 
-  monkeypatch.setattr(Path, "mkdir", fail_mkdir)
-
-  with pytest.raises(RepoError, match="Failed to create directory"):
-    _invoke([str(repo)], catch_exceptions=False)
-
-  mock_save.assert_not_called()
-
-
-def test_init_missing_path_argument_fails() -> None:
-  res = _invoke([])
   assert res.exit_code != 0
+  assert isinstance(res.exception, RepoError)

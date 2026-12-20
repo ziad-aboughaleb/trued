@@ -8,9 +8,10 @@ import sys
 import click
 
 from trued import __app_name__, __version__
-from trued.commands.init import init
+from trued.commands.cleanup import cleanup_cmd
+from trued.commands.init import init_cmd
 from trued.common import paths, state, ui
-from trued.common.errors import RepoError, StateError, TruedError
+from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
 
 
 def _require_repo() -> paths.RepoLayout:
@@ -49,7 +50,7 @@ def cli(click_ctx: click.Context, dry_run: bool) -> None:
     return
 
   if not dry_run and os.geteuid() != 0:
-    raise TruedError("trued requires root privileges. Run with sudo.")
+    raise PrivilegeError("trued requires root privileges. Run with sudo.")
 
   if click_ctx.invoked_subcommand == "init":
     return
@@ -57,8 +58,8 @@ def cli(click_ctx: click.Context, dry_run: bool) -> None:
   click_ctx.obj["layout"] = _require_repo()
 
 
-# Register subcommands:
-cli.add_command(init)
+cli.add_command(init_cmd, name="init")
+cli.add_command(cleanup_cmd, name="cleanup")
 
 
 def main() -> None:

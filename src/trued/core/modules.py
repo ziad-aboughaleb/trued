@@ -8,7 +8,7 @@ from typing import Any
 
 import trued
 from trued.common import paths
-from trued.common.errors import RepoError
+from trued.common.errors import ModuleError, RepoError
 from trued.common.system import SystemFacts
 
 EXPORTED_KEYS: tuple[str, ...] = (
@@ -37,11 +37,14 @@ def _execute_module(path: Path, injected: dict[str, Any]) -> Any:
   """Load a single module file with injected globals already present."""
   spec = importlib.util.spec_from_file_location(f"trued_user_module_{path.stem}", path)
   if spec is None or spec.loader is None:
-    raise RepoError(f"Cannot load module: {path}")
+    raise ModuleError(f"Cannot load module: {path}")
 
   module = importlib.util.module_from_spec(spec)
   module.__dict__.update(injected)
-  spec.loader.exec_module(module)
+  try:
+    spec.loader.exec_module(module)
+  except Exception as exc:
+    raise ModuleError(f"Failed executing module {path.name}: {exc}") from exc
   return module
 
 
@@ -61,7 +64,10 @@ def load_modules(layout: paths.RepoLayout, facts: SystemFacts) -> dict[str, list
     module = _execute_module(module_path, injected)
     for key in EXPORTED_KEYS:
       value = getattr(module, key, None)
-      if value:
-        combined[key].extend(value)
+      if value is None:
+        continue
+      if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set)):
+        raise ModuleError(f"Module {module_path.name}: {key} must be a list, tuple, or set")
+      combined[key].extend(value)
 
   return combined

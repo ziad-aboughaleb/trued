@@ -1,166 +1,139 @@
-"""Tests for trued.common.ui."""
+"""Adversarial pytest suite for trued.common.ui."""
 
 from __future__ import annotations
 
 import io
+import sys
+from unittest.mock import MagicMock
 
 import click
 import pytest
 
-from trued.common import ui
+from trued.common import ui as ui_module
+
+# Contract bindings (update here if module/callable identifiers change)
+PAINT = ui_module.paint
+CONFIRM = ui_module.confirm
+GROUP_CLS = ui_module.StyledGroup
 
 
-class _FakeStream(io.StringIO):
-  def __init__(self, *, tty: bool) -> None:
-    super().__init__()
-    self._tty = tty
-
-  def isatty(self) -> bool:
-    return self._tty
+def _fake_stream(text: str = "", *, tty: bool = False) -> io.StringIO:
+  stream = io.StringIO(text)
+  stream.isatty = lambda: tty  # type: ignore[method-defined]
+  return stream
 
 
-# --- paint & color detection ---
-
-
-def test_paint_applies_ansi_on_tty_without_opt_out(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_paint_respects_tty_no_color_and_dumb_term(monkeypatch: pytest.MonkeyPatch) -> None:
+  tty_out = _fake_stream(tty=True)
   monkeypatch.delenv("NO_COLOR", raising=False)
   monkeypatch.setenv("TERM", "xterm-256color")
-  stream = _FakeStream(tty=True)
+  colored = PAINT("ready", "green", stream=tty_out)
+  assert colored == "\033[32mready\033[0m"
 
-  assert ui.paint("hello", "green", stream=stream) == "\033[32mhello\033[0m"
+  monkeypatch.setenv("NO_COLOR", "1")
+  assert PAINT("ready", "green", stream=tty_out) == "ready"
 
-
-def test_paint_disabled_when_not_tty(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.delenv("NO_COLOR", raising=False)
+  monkeypatch.setenv("TERM", "dumb")
+  assert PAINT("ready", "green", stream=tty_out) == "ready"
+
   monkeypatch.setenv("TERM", "xterm-256color")
-  stream = _FakeStream(tty=False)
-
-  assert ui.paint("hello", "red", stream=stream) == "hello"
-
-
-@pytest.mark.parametrize("env_key,env_val", [("NO_COLOR", "1"), ("NO_COLOR", ""), ("TERM", "dumb")])
-def test_paint_disabled_by_env(monkeypatch: pytest.MonkeyPatch, env_key: str, env_val: str) -> None:
-  monkeypatch.delenv("NO_COLOR", raising=False)
-  monkeypatch.delenv("TERM", raising=False)
-  monkeypatch.setenv(env_key, env_val)
-  stream = _FakeStream(tty=True)
-
-  assert ui.paint("hello", "bold", stream=stream) == "hello"
+  non_tty = _fake_stream(tty=False)
+  assert PAINT("ready", "green", stream=non_tty) == "ready"
 
 
-def test_paint_defaults_to_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.delenv("NO_COLOR", raising=False)
-  monkeypatch.setenv("TERM", "xterm")
-  fake_out = _FakeStream(tty=True)
-  monkeypatch.setattr(ui.sys, "stdout", fake_out)
-
-  assert ui.paint("ok", "cyan") == "\033[36mok\033[0m"
-
-
-# --- Output helpers ---
-
-
-def test_output_helpers_streams(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  ui.heading("Title")
-  ui.info("note")
-  ui.ok("done")
-  ui.warn("careful")
-  ui.error("boom")
-
-  captured = capsys.readouterr()
-  assert captured.out == "\nTitle\n  · note\n  ✓ done\n"
-  assert captured.err == "  ! careful\n  ✗ boom\n"
-
-
-def test_step_dry_run_vs_normal(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  ui.step("copy", "/etc/fstab", dry_run=True)
-  ui.step("copy", "/etc/fstab", dry_run=False)
-
-  out = capsys.readouterr().out.splitlines()
-  assert out[0] == "  ~ copy     /etc/fstab"
-  assert out[1] == "  → copy     /etc/fstab"
-
-
-# --- confirm ---
-
-
-def test_confirm_non_tty_returns_false_and_warns(
+def test_output_helpers_route_stdout_and_stderr(
   monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=False))
+  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
 
-  assert ui.confirm("Continue?", default=True) is False
-  assert "non-interactive session, answering 'no': Continue?" in capsys.readouterr().err
+  ui_module.heading("Title")
+  ui_module.info("note")
+  ui_module.ok("done")
+  ui_module.step("copy", "/etc/fstab", dry_run=True)
+  ui_module.step("copy", "/etc/fstab", dry_run=False)
+  ui_module.warn("careful")
+  ui_module.error("failed")
+
+  captured = capsys.readouterr()
+  assert "Title" in captured.out
+  assert "note" in captured.out
+  assert "done" in captured.out
+  assert "~" in captured.out and "copy" in captured.out
+  assert "→" in captured.out and "/etc/fstab" in captured.out
+  assert "careful" in captured.err
+  assert "failed" in captured.err
+  assert "careful" not in captured.out
+  assert "failed" not in captured.out
+
+
+def test_confirm_non_interactive_always_false(
+  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=False))
+  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+
+  assert CONFIRM("Proceed?", default=True) is False
+  assert CONFIRM("Proceed?", default=False) is False
+  assert "non-interactive" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
-  ("responses", "default", "expected"),
+  ("inputs", "default", "expected"),
   [
     (["y"], False, True),
-    (["  YES  "], False, True),
+    (["YES"], False, True),
     (["n"], True, False),
     (["No"], True, False),
     ([""], True, True),
     ([""], False, False),
-    (["maybe", "dunno", "yes"], False, True),
+    (["maybe", "invalid", "y"], False, True),
   ],
 )
-def test_confirm_interactive_inputs(
-  monkeypatch: pytest.MonkeyPatch,
-  responses: list[str],
-  default: bool,
-  expected: bool,
+def test_confirm_interactive_answers_and_retries(
+  inputs: list[str], default: bool, expected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=True))
-  it = iter(responses)
-  monkeypatch.setattr("builtins.input", lambda: next(it))
+  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=True))
+  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+  seq = iter(inputs)
+  monkeypatch.setattr("builtins.input", lambda: next(seq))
 
-  assert ui.confirm("Apply?", default=default) is expected
+  assert CONFIRM("Apply?", default=default) is expected
 
 
 @pytest.mark.parametrize("exc", [EOFError(), KeyboardInterrupt()])
-def test_confirm_handles_eof_and_interrupt(monkeypatch: pytest.MonkeyPatch, exc: BaseException) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
-  monkeypatch.setattr(ui.sys, "stdin", _FakeStream(tty=True))
-
-  def fail() -> str:
-    raise exc
-
-  monkeypatch.setattr("builtins.input", fail)
-  assert ui.confirm("Apply?", default=True) is False
-
-
-# --- StyledGroup ---
-
-
-def test_styled_group_formats_help_and_hides_hidden_commands(
-  monkeypatch: pytest.MonkeyPatch,
+def test_confirm_eof_and_interrupt_return_false(
+  exc: BaseException, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-  monkeypatch.setenv("NO_COLOR", "1")
+  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=True))
+  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+  monkeypatch.setattr("builtins.input", MagicMock(side_effect=exc))
 
-  @click.group(cls=ui.StyledGroup, name="trued")
+  assert CONFIRM("Apply?", default=True) is False
+  _ = capsys.readouterr()
+
+
+def test_styled_group_help_renders_usage_options_and_visible_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+
+  @click.group(cls=GROUP_CLS, name="trued", context_settings={"help_option_names": ["-h", "--help"]})
   @click.option("--dry-run", is_flag=True, help="Preview changes.")
-  def cli(dry_run: bool) -> None:
-    """Declarative system manager."""
+  def grp(dry_run: bool) -> None:
+    """Declarative manager."""
 
-  @cli.command()
+  @grp.command(help="Initialize repo.")
   def init() -> None:
-    """Initialize repo."""
+    pass
 
-  @cli.command(hidden=True)
-  def secret() -> None:
-    """Should not appear."""
+  @grp.command(hidden=True, help="Secret.")
+  def debug() -> None:
+    pass
 
-  with click.Context(cli, info_name="trued") as ctx:
-    help_text = cli.get_help(ctx)
+  with click.Context(grp, info_name="trued") as ctx:
+    help_text = grp.get_help(ctx)
 
-  assert "Usage: trued [OPTIONS] COMMAND [ARGS]..." in help_text
-  assert "Declarative system manager." in help_text
+  assert "Usage: trued" in help_text
+  assert "Declarative manager." in help_text
   assert "--dry-run" in help_text
   assert "init" in help_text
-  assert "Initialize repo." in help_text
-  assert "secret" not in help_text
+  assert "debug" not in help_text

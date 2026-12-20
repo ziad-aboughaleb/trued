@@ -10160,12 +10160,10 @@
         if (labelColor && labelColor !== themeLabelColor) {
           themeLabelColor = labelColor;
           nodesDS.update(
-            nodesDS
-              .get()
-              .map((n) => ({
-                id: n.id,
-                font: Object.assign({}, n.font, { color: labelColor }),
-              })),
+            nodesDS.get().map((n) => ({
+              id: n.id,
+              font: Object.assign({}, n.font, { color: labelColor }),
+            })),
           );
         }
       }

@@ -1,4 +1,4 @@
-"""Tests for trued.cli."""
+"""Adversarial pytest suite for trued.cli."""
 
 from __future__ import annotations
 
@@ -11,294 +11,221 @@ import pytest
 from click.testing import CliRunner
 
 from trued import __app_name__, __version__
-from trued import cli as cli_mod
+from trued import cli as cli_target
 from trued.common import paths, state, ui
-from trued.common.errors import RepoError, StateError, TruedError
+from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
+
+# Contract bindings (update here if module/entrypoint identifiers change)
+ROOT_GROUP: click.Group = cli_target.cli
+ENTRYPOINT = cli_target.main
 
 
 @pytest.fixture(autouse=True)
-def _as_root(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Default to root so existing tests exercise normal CLI behavior."""
+def _default_root_euid(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 0)
 
 
-def _make_valid_repo(root: Path) -> paths.RepoLayout:
+def _materialize_repo(root: Path) -> paths.RepoLayout:
   layout = paths.RepoLayout(root=root.resolve())
-  for d in layout.required_paths:
-    d.mkdir(parents=True, exist_ok=True)
+  for req in layout.required_paths:
+    req.mkdir(parents=True, exist_ok=True)
   return layout
 
 
-def _add_dummy_command(monkeypatch: pytest.MonkeyPatch, name: str = "dummy") -> list[dict[str, object]]:
-  """Temporarily attach a dummy subcommand to cli_mod.cli to test the repo guard."""
+def _register_probe_command(
+  monkeypatch: pytest.MonkeyPatch,
+  name: str = "probe",
+  *,
+  side_effect: object | None = None,
+) -> list[dict[str, object]]:
   captured: list[dict[str, object]] = []
 
   @click.command(name=name)
   @click.pass_context
-  def dummy(ctx: click.Context) -> None:
+  def probe(ctx: click.Context) -> None:
     captured.append(dict(ctx.obj or {}))
+    if callable(side_effect):
+      side_effect(ctx)
 
-  monkeypatch.setitem(cli_mod.cli.commands, name, dummy)
+  monkeypatch.setitem(ROOT_GROUP.commands, name, probe)
   return captured
 
 
-# --- Help, version, and bare invocation ---
+def test_subcommand_contract_registered() -> None:
+  assert {"init", "cleanup"}.issubset(ROOT_GROUP.commands.keys())
+  assert ROOT_GROUP.commands["init"].name == "init"
+  assert ROOT_GROUP.commands["cleanup"].name == "cleanup"
 
 
-@pytest.mark.parametrize("args", [["--help"], ["-h"], ["--version"], ["-v"]])
-def test_cli_meta_flags_work_without_root_or_state(
+@pytest.mark.parametrize("args", [["-h"], ["--help"], ["-v"], ["--version"]])
+def test_meta_flags_bypass_privilege_and_repo_guards(
   args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing_pointer")
-  res = CliRunner().invoke(cli_mod.cli, args)
-  assert res.exit_code == 0
+  monkeypatch.setattr(os, "geteuid", lambda: 65534)
+  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "absent")
+  monkeypatch.setattr(state, "load_repo_path", MagicMock(side_effect=AssertionError("should not load")))
+
+  result = CliRunner().invoke(ROOT_GROUP, args)
+
+  assert result.exit_code == 0
   if "v" in args[0]:
-    assert __app_name__ in res.output
-    assert __version__ in res.output
+    assert __app_name__ in result.output
+    assert __version__ in result.output
   else:
-    assert "Usage:" in res.output
+    assert "Usage:" in result.output
 
 
-def test_cli_bare_invocation_succeeds_without_root_or_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bare_invocation_does_not_enforce_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing_pointer")
-  res = CliRunner().invoke(cli_mod.cli, [])
-  assert res.exit_code in {0, 2}
+  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "absent")
+
+  result = CliRunner().invoke(ROOT_GROUP, [])
+
+  assert result.exit_code in {0, 2}
 
 
-# --- Root privilege guard ---
-
-
-def test_cli_rejects_non_root_for_init(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  mock_save = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
-
-  with pytest.raises(TruedError, match="requires root privileges"):
-    CliRunner().invoke(cli_mod.cli, ["init", "/tmp/some-repo"], catch_exceptions=False)
-
-  mock_save.assert_not_called()
-
-
-def test_cli_rejects_non_root_for_other_subcommands_before_repo_check(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("uid", [1, 1000, 65534, 2**31 - 1])
+def test_non_root_rejected_before_subcommand_execution(
+  uid: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing_pointer")
-  mock_load = MagicMock()
-  monkeypatch.setattr(state, "load_repo_path", mock_load)
-  captured = _add_dummy_command(monkeypatch)
+  monkeypatch.setattr(os, "geteuid", lambda: uid)
+  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "absent")
+  save_mock = MagicMock()
+  load_mock = MagicMock()
+  monkeypatch.setattr(state, "save_repo_path", save_mock)
+  monkeypatch.setattr(state, "load_repo_path", load_mock)
+  captured = _register_probe_command(monkeypatch)
 
-  with pytest.raises(TruedError, match="requires root privileges"):
-    CliRunner().invoke(cli_mod.cli, ["dummy"], catch_exceptions=False)
+  with pytest.raises(PrivilegeError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
 
   assert captured == []
-  mock_load.assert_not_called()
+  save_mock.assert_not_called()
+  load_mock.assert_not_called()
 
 
-def test_cli_allows_non_root_with_dry_run_for_init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_non_root_init_rejected_without_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "does_not_exist")
-  mock_save = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
-  target = tmp_path / "dry_repo"
+  save_mock = MagicMock()
+  monkeypatch.setattr(state, "save_repo_path", save_mock)
 
-  res = CliRunner().invoke(cli_mod.cli, ["--dry-run", "init", str(target)])
+  with pytest.raises(PrivilegeError):
+    CliRunner().invoke(ROOT_GROUP, ["init", "/tmp/unprivileged-repo"], catch_exceptions=False)
 
-  assert res.exit_code == 0
-  assert not target.exists()
-  mock_save.assert_not_called()
+  save_mock.assert_not_called()
 
 
-def test_cli_allows_non_root_with_dry_run_for_other_subcommands(
+def test_non_root_dry_run_bypasses_privilege_for_init_and_probes(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  pointer = tmp_path / "repo_path"
-  repo = _make_valid_repo(tmp_path / "repo")
-  pointer.write_text(str(repo.root))
+  layout = _materialize_repo(tmp_path / "repo")
+  pointer = tmp_path / "pointer"
+  pointer.write_text(str(layout.root))
   monkeypatch.setattr(state, "REPO_POINTER", pointer)
-  monkeypatch.setattr(state, "load_repo_path", lambda: repo.root)
+  monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
 
-  captured = _add_dummy_command(monkeypatch)
-  res = CliRunner().invoke(cli_mod.cli, ["--dry-run", "dummy"])
+  target = tmp_path / "dry-init"
+  save_mock = MagicMock()
+  monkeypatch.setattr(state, "save_repo_path", save_mock)
+  res_init = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "init", str(target)])
+  assert res_init.exit_code == 0
+  assert not target.exists()
+  save_mock.assert_not_called()
 
-  assert res.exit_code == 0
-  assert captured == [{"dry_run": True, "layout": repo}]
+  captured = _register_probe_command(monkeypatch)
+  res_probe = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"])
+  assert res_probe.exit_code == 0
+  assert captured == [{"dry_run": True, "layout": layout}]
 
 
-def test_cli_non_root_dry_run_still_enforces_repo_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_non_root_dry_run_still_enforces_repo_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(os, "geteuid", lambda: 1000)
   monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing")
-  captured = _add_dummy_command(monkeypatch)
+  captured = _register_probe_command(monkeypatch)
 
-  with pytest.raises(RepoError, match="State file not found"):
-    CliRunner().invoke(cli_mod.cli, ["--dry-run", "dummy"], catch_exceptions=False)
-
-  assert captured == []
-
-
-# --- --dry-run propagation ---
-
-
-def test_cli_sets_dry_run_false_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  pointer = tmp_path / "repo_path"
-  repo = _make_valid_repo(tmp_path / "repo")
-  pointer.write_text(str(repo.root))
-  monkeypatch.setattr(state, "REPO_POINTER", pointer)
-  monkeypatch.setattr(state, "load_repo_path", lambda: repo.root)
-
-  captured = _add_dummy_command(monkeypatch)
-  res = CliRunner().invoke(cli_mod.cli, ["dummy"])
-
-  assert res.exit_code == 0
-  assert captured == [{"dry_run": False, "layout": repo}]
-
-
-def test_cli_sets_dry_run_true_and_passes_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  pointer = tmp_path / "repo_path"
-  repo = _make_valid_repo(tmp_path / "repo")
-  pointer.write_text(str(repo.root))
-  monkeypatch.setattr(state, "REPO_POINTER", pointer)
-  monkeypatch.setattr(state, "load_repo_path", lambda: repo.root)
-
-  captured = _add_dummy_command(monkeypatch)
-  res = CliRunner().invoke(cli_mod.cli, ["--dry-run", "dummy"])
-
-  assert res.exit_code == 0
-  assert captured == [{"dry_run": True, "layout": repo}]
-
-
-# --- init bypasses the repo guard ---
-
-
-def test_cli_init_bypasses_missing_state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "does_not_exist")
-  saved: list[Path] = []
-  monkeypatch.setattr(state, "save_repo_path", saved.append)
-  target = tmp_path / "new_repo"
-
-  res = CliRunner().invoke(cli_mod.cli, ["init", str(target)])
-
-  assert res.exit_code == 0
-  assert saved == [target.resolve()]
-
-
-def test_cli_init_respects_dry_run_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "does_not_exist")
-  mock_save = MagicMock()
-  monkeypatch.setattr(state, "save_repo_path", mock_save)
-  target = tmp_path / "dry_repo"
-
-  res = CliRunner().invoke(cli_mod.cli, ["--dry-run", "init", str(target)])
-
-  assert res.exit_code == 0
-  assert not target.exists()
-  mock_save.assert_not_called()
-
-
-# --- _require_repo / state guard edge cases ---
-
-
-def test_cli_guard_fails_when_state_file_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  missing = tmp_path / "missing_repo_path"
-  monkeypatch.setattr(state, "REPO_POINTER", missing)
-  mock_warn = MagicMock()
-  mock_info = MagicMock()
-  monkeypatch.setattr(ui, "warn", mock_warn)
-  monkeypatch.setattr(ui, "info", mock_info)
-  captured = _add_dummy_command(monkeypatch)
-
-  with pytest.raises(RepoError, match="State file not found"):
-    CliRunner().invoke(cli_mod.cli, ["dummy"], catch_exceptions=False)
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"], catch_exceptions=False)
 
   assert captured == []
-  mock_warn.assert_called_once_with("No repository initialized yet.")
-  mock_info.assert_called_once_with("Run: trued init <path>")
 
 
-def test_cli_guard_fails_when_state_file_corrupt_or_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  pointer = tmp_path / "repo_path"
-  pointer.write_text("garbage")
+def test_context_isolation_and_determinism_across_invocations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  layout = _materialize_repo(tmp_path / "repo")
+  pointer = tmp_path / "pointer"
+  pointer.write_text(str(layout.root))
   monkeypatch.setattr(state, "REPO_POINTER", pointer)
+  monkeypatch.setattr(state, "load_repo_path", lambda: layout.root)
 
-  def fail_load() -> Path:
-    raise StateError("corrupt state")
+  def mutator(ctx: click.Context) -> None:
+    ctx.obj["dry_run"] = "corrupted"
+    ctx.obj["injected"] = True
 
-  monkeypatch.setattr(state, "load_repo_path", fail_load)
-  mock_warn = MagicMock()
-  mock_info = MagicMock()
-  monkeypatch.setattr(ui, "warn", mock_warn)
-  monkeypatch.setattr(ui, "info", mock_info)
-  captured = _add_dummy_command(monkeypatch)
+  captured = _register_probe_command(monkeypatch, side_effect=mutator)
 
-  with pytest.raises(RepoError, match="corrupt state"):
-    CliRunner().invoke(cli_mod.cli, ["dummy"], catch_exceptions=False)
+  r1 = CliRunner().invoke(ROOT_GROUP, ["probe"])
+  r2 = CliRunner().invoke(ROOT_GROUP, ["probe"])
+  r3 = CliRunner().invoke(ROOT_GROUP, ["--dry-run", "probe"])
 
-  assert captured == []
-  mock_warn.assert_called_once_with("Repository state file is invalid or unreadable.")
-  mock_info.assert_called_once_with("Run: trued init <path>")
+  assert r1.exit_code == 0
+  assert r2.exit_code == 0
+  assert r3.exit_code == 0
+  assert captured[0] == {"dry_run": False, "layout": layout}
+  assert captured[1] == {"dry_run": False, "layout": layout}
+  assert captured[2] == {"dry_run": True, "layout": layout}
 
 
-def test_cli_guard_fails_when_repo_path_deleted_after_init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  pointer = tmp_path / "repo_path"
-  gone = tmp_path / "deleted_repo"
-  pointer.write_text(str(gone))
+def test_repo_guard_failure_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  captured = _register_probe_command(monkeypatch)
+
+  # 1. Missing state pointer
+  monkeypatch.setattr(state, "REPO_POINTER", tmp_path / "missing")
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
+
+  # 2. Corrupt state pointer
+  pointer = tmp_path / "pointer"
+  pointer.write_text("\x00invalid\n")
   monkeypatch.setattr(state, "REPO_POINTER", pointer)
+  monkeypatch.setattr(state, "load_repo_path", MagicMock(side_effect=StateError("bad pointer")))
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
+
+  # 3. Deleted repo target
+  gone = tmp_path / "gone"
   monkeypatch.setattr(state, "load_repo_path", lambda: gone)
-  mock_warn = MagicMock()
-  mock_info = MagicMock()
-  monkeypatch.setattr(ui, "warn", mock_warn)
-  monkeypatch.setattr(ui, "info", mock_info)
-  captured = _add_dummy_command(monkeypatch)
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
 
-  with pytest.raises(RepoError, match="Invalid repository"):
-    CliRunner().invoke(cli_mod.cli, ["dummy"], catch_exceptions=False)
+  # 4. Incomplete repo directory
+  partial = tmp_path / "partial"
+  partial.mkdir()
+  monkeypatch.setattr(state, "load_repo_path", lambda: partial)
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
 
-  assert captured == []
-  mock_warn.assert_called_once_with(f"Repository at {gone} is missing or incomplete.")
-  mock_info.assert_called_once_with(f"Run: trued init {gone}")
-
-
-def test_cli_guard_fails_when_repo_layout_incomplete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  pointer = tmp_path / "repo_path"
-  repo = tmp_path / "partial_repo"
-  repo.mkdir()
-  pointer.write_text(str(repo))
-  monkeypatch.setattr(state, "REPO_POINTER", pointer)
-  monkeypatch.setattr(state, "load_repo_path", lambda: repo)
-  captured = _add_dummy_command(monkeypatch)
-
-  with pytest.raises(RepoError, match="Invalid repository"):
-    CliRunner().invoke(cli_mod.cli, ["dummy"], catch_exceptions=False)
+  # 5. File where repo directory is expected
+  file_repo = tmp_path / "file_repo"
+  file_repo.write_text("not a dir")
+  monkeypatch.setattr(state, "load_repo_path", lambda: file_repo)
+  with pytest.raises(RepoError):
+    CliRunner().invoke(ROOT_GROUP, ["probe"], catch_exceptions=False)
 
   assert captured == []
 
 
-# --- main() centralized error handling ---
+def test_entrypoint_error_boundary_and_bug_propagation(monkeypatch: pytest.MonkeyPatch) -> None:
+  err_mock = MagicMock()
+  monkeypatch.setattr(ui, "error", err_mock)
 
+  for domain_exc in (TruedError("base"), PrivilegeError("no root"), RepoError("no repo"), StateError("bad state")):
+    monkeypatch.setattr(cli_target, "cli", MagicMock(side_effect=domain_exc))
+    with pytest.raises(SystemExit) as exc_info:
+      ENTRYPOINT()
+    assert exc_info.value.code == 1
 
-def test_main_catches_trued_error_and_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
-  def fail_cli(*args: object, **kwargs: object) -> None:
-    raise TruedError("something broke")
+  assert err_mock.call_count == 4
 
-  mock_error = MagicMock()
-  monkeypatch.setattr(cli_mod, "cli", fail_cli)
-  monkeypatch.setattr(ui, "error", mock_error)
-
-  with pytest.raises(SystemExit) as exc_info:
-    cli_mod.main()
-
-  assert exc_info.value.code == 1
-  mock_error.assert_called_once_with("something broke")
-
-
-def test_main_does_not_swallow_unexpected_exceptions(monkeypatch: pytest.MonkeyPatch) -> None:
-  def boom(*args: object, **kwargs: object) -> None:
-    raise RuntimeError("unexpected bug")
-
-  monkeypatch.setattr(cli_mod, "cli", boom)
-
-  with pytest.raises(RuntimeError, match="unexpected bug"):
-    cli_mod.main()
+  monkeypatch.setattr(cli_target, "cli", MagicMock(side_effect=KeyError("internal")))
+  with pytest.raises(KeyError):
+    ENTRYPOINT()

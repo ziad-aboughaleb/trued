@@ -11,6 +11,9 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
 ]
 
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
 [project.scripts]
 trued = "trued.cli:main"
 
@@ -22,5 +25,5 @@ python_version = "3.14"
 requires = ["uv_build>=0.13.14,<0.14.0"]
 build-backend = "uv_build"
 
-[dependency-groups]
-dev = ["pytest>=9.2.0"]
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]

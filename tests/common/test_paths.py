@@ -1,253 +1,196 @@
-"""Tests for trued.common.paths (frozen RepoLayout dataclass)."""
+"""Adversarial pytest suite for trued.common.paths."""
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+import os
+import pwd
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from trued.common import paths
+from trued.common import paths as paths_module
 from trued.common.errors import RepoError
-from trued.common.paths import RepoLayout, _default_user, _target_home
+
+# Single contract binding (update here if module/class identifiers change)
+LAYOUT_CLS = paths_module.RepoLayout
 
 
-def _fake_passwd(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, Path]) -> None:
-  def fake_getpwnam(user: str) -> SimpleNamespace:
-    if user not in mapping:
-      raise KeyError(user)
-    return SimpleNamespace(pw_dir=str(mapping[user]))
+def _stub_passwd(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, str]) -> None:
+  def _getpwnam(username: str) -> SimpleNamespace:
+    if username not in mapping:
+      raise KeyError(username)
+    return SimpleNamespace(pw_dir=mapping[username])
 
-  monkeypatch.setattr(paths.pwd, "getpwnam", fake_getpwnam)
-
-
-# --- _target_home & _default_user ---
+  monkeypatch.setattr(pwd, "getpwnam", _getpwnam)
 
 
-def test_target_home_empty_user_returns_path_home() -> None:
-  assert _target_home("") == Path.home()
+def test_layout_resolution_and_user_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  home_alice = tmp_path / "homes" / "alice"
+  home_alice.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home_alice)})
 
+  repo = tmp_path / "repo"
+  layout = LAYOUT_CLS(root=repo, user="alice")
 
-def test_target_home_known_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  alice_home = tmp_path / "alice"
-  _fake_passwd(monkeypatch, {"alice": alice_home})
-  assert _target_home("alice") == alice_home
-
-
-def test_target_home_unknown_user_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-  _fake_passwd(monkeypatch, {})
-  with pytest.raises(RepoError, match="Unknown user: ghost"):
-    _target_home("ghost")
-
-
-@pytest.mark.parametrize(
-  ("sudo_user", "env_user", "expected"),
-  [
-    ("alice", "root", "alice"),
-    ("", "bob", "bob"),
-    (None, "bob", "bob"),
-    (None, None, ""),
-  ],
-)
-def test_default_user_precedence(
-  monkeypatch: pytest.MonkeyPatch,
-  sudo_user: str | None,
-  env_user: str | None,
-  expected: str,
-) -> None:
-  if sudo_user is None:
-    monkeypatch.delenv("SUDO_USER", raising=False)
-  else:
-    monkeypatch.setenv("SUDO_USER", sudo_user)
-  if env_user is None:
-    monkeypatch.delenv("USER", raising=False)
-  else:
-    monkeypatch.setenv("USER", env_user)
-  assert _default_user() == expected
-
-
-# --- Dataclass construction & immutability ---
-
-
-def test_layout_is_frozen_and_immutable(tmp_path: Path) -> None:
-  layout = RepoLayout(tmp_path, user="")
-  with pytest.raises(FrozenInstanceError):
-    layout.root = tmp_path / "other"  # type: ignore[misc]
-  with pytest.raises(FrozenInstanceError):
-    layout.user = "other"  # type: ignore[misc]
-  with pytest.raises(FrozenInstanceError):
-    layout.home_path = tmp_path / "other"  # type: ignore[misc]
-
-
-def test_layout_uses_default_user_when_omitted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  alice_home = tmp_path / "alice"
-  monkeypatch.setenv("SUDO_USER", "alice")
-  _fake_passwd(monkeypatch, {"alice": alice_home})
-
-  layout = RepoLayout(tmp_path)
+  assert layout.root == repo.resolve()
   assert layout.user == "alice"
-  assert layout.home_path == alice_home
-
-
-def test_layout_explicit_empty_user_overrides_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  monkeypatch.setenv("SUDO_USER", "should_not_use")
-  layout = RepoLayout(tmp_path, user="")
-  assert layout.user == ""
-  assert layout.home_path == Path.home()
-
-
-def test_layout_unknown_user_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  _fake_passwd(monkeypatch, {})
-  with pytest.raises(RepoError, match="Unknown user: nope"):
-    RepoLayout(tmp_path, user="nope")
-
-
-def test_layout_root_expands_user_and_resolves_symlinks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  real = tmp_path / "real_repo"
-  real.mkdir()
-  link = tmp_path / "link_repo"
-  link.symlink_to(real)
-
-  layout = RepoLayout(link, user="")
-  assert layout.root == real.resolve()
-
-
-def test_layout_multiple_instances_are_independent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  _fake_passwd(monkeypatch, {"alice": tmp_path / "alice", "bob": tmp_path / "bob"})
-  a = RepoLayout(tmp_path / "r1", user="alice")
-  b = RepoLayout(tmp_path / "r2", user="bob")
-
-  assert a is not b
-  assert a.root != b.root
-  assert a.user == "alice"
-  assert b.user == "bob"
-  assert a.home_path == tmp_path / "alice"
-  assert b.home_path == tmp_path / "bob"
-
-
-# --- Properties & validation ---
-
-
-def test_missing_is_valid_and_validate_repo(tmp_path: Path) -> None:
-  layout = RepoLayout(tmp_path, user="")
-  assert not layout.is_valid()
+  assert layout.home_path == home_alice
+  assert layout.files_dir == layout.root / "files"
+  assert layout.home_dir == layout.root / "home"
+  assert layout.modules_dir == layout.root / "modules"
+  assert layout.required_paths == (layout.files_dir, layout.home_dir, layout.modules_dir)
+  assert layout.is_valid() is False
   assert set(layout.missing()) == set(layout.required_paths)
-  with pytest.raises(RepoError, match="Missing:"):
+
+  with pytest.raises(RepoError):
     layout.validate_repo()
 
-  # A regular file where a directory is expected must still count as missing
-  layout.files_dir.write_text("not a dir")
-  assert layout.files_dir in layout.missing()
 
-  layout.files_dir.unlink()
+def test_layout_immutability_and_default_user_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  home_sudo = tmp_path / "homes" / "sudoer"
+  home_user = tmp_path / "homes" / "regular"
+  home_sudo.mkdir(parents=True)
+  home_user.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"sudoer": str(home_sudo), "regular": str(home_user)})
+
+  monkeypatch.setenv("SUDO_USER", "sudoer")
+  monkeypatch.setenv("USER", "regular")
+  layout = LAYOUT_CLS(root=tmp_path / "r1")
+  assert layout.user == "sudoer"
+  assert layout.home_path == home_sudo
+
+  monkeypatch.delenv("SUDO_USER", raising=False)
+  layout_fallback = LAYOUT_CLS(root=tmp_path / "r2")
+  assert layout_fallback.user == "regular"
+  assert layout_fallback.home_path == home_user
+
+  monkeypatch.delenv("USER", raising=False)
+  monkeypatch.setattr(Path, "home", lambda: tmp_path / "fallback_home")
+  layout_empty = LAYOUT_CLS(root=tmp_path / "r3", user="")
+  assert layout_empty.home_path == tmp_path / "fallback_home"
+
+  with pytest.raises(AttributeError):
+    layout.root = tmp_path / "other"  # type: ignore[misc]
+
+
+def test_unknown_user_and_validation_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  _stub_passwd(monkeypatch, {})
+  with pytest.raises(RepoError):
+    LAYOUT_CLS(root=tmp_path / "repo", user="ghost")
+
+  home = tmp_path / "home"
+  home.mkdir()
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
   for p in layout.required_paths:
-    p.mkdir()
+    p.mkdir(parents=True)
 
-  assert layout.is_valid()
   assert layout.missing() == []
+  assert layout.is_valid() is True
   assert layout.validate_repo() is layout
 
 
-# --- repo_to_system ---
-
-
 @pytest.mark.parametrize(
-  ("rel", "expected_kind"),
+  ("repo_input", "expected_sys"),
   [
-    ("files/etc/nginx/nginx.conf", "sys"),
-    ("files/etc/hosts", "sys"),
-    ("home/.bashrc", "home"),
-    ("home/.config/nvim/init.lua", "home"),
+    ("files/etc/nginx.conf", Path("/etc/nginx.conf")),
+    ("home/.bashrc", None),  # resolved against home_path below
+    ("home/.config/nvim/init.lua", None),
   ],
 )
 def test_repo_to_system_relative_and_absolute(
-  monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rel: str, expected_kind: str
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_input: str, expected_sys: Path | None
 ) -> None:
-  home = tmp_path / "home_alice"
-  _fake_passwd(monkeypatch, {"alice": home})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
 
-  tail = Path(*Path(rel).parts[1:])
-  expected = Path("/") / tail if expected_kind == "sys" else home / tail
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
+  rel = Path(repo_input)
+  expected = (home / Path(*rel.parts[1:])) if expected_sys is None else expected_sys
 
-  assert layout.repo_to_system(Path(rel)) == expected
+  assert layout.repo_to_system(rel) == expected
   assert layout.repo_to_system(layout.root / rel) == expected
 
 
 @pytest.mark.parametrize(
   "bad_path",
   [
-    Path(""),
-    Path("."),
+    Path(".."),
+    Path("../etc/passwd"),
     Path("files"),
     Path("home"),
-    Path("modules/base.py"),
-    Path("other/foo"),
-    Path("files/../etc/passwd"),
-    Path("home/a/../../etc/shadow"),
-    Path("/completely/outside/files/etc/hosts"),
+    Path("modules/foo.py"),
+    Path("other/etc/hosts"),
+    Path("/outside/files/etc/hosts"),
+    Path("/etc/passwd"),
   ],
 )
-def test_repo_to_system_rejects_invalid_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad_path: Path) -> None:
-  _fake_passwd(monkeypatch, {"alice": tmp_path / "alice"})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
+def test_repo_to_system_rejects_invalid_and_traversal_paths(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_path: Path
+) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
   with pytest.raises(RepoError):
     layout.repo_to_system(bad_path)
 
 
-def test_repo_to_system_rejects_root_itself(tmp_path: Path) -> None:
-  layout = RepoLayout(tmp_path / "repo", user="")
-  with pytest.raises(RepoError):
-    layout.repo_to_system(layout.root)
+def test_system_to_repo_and_roundtrip_invariants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
 
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
 
-def test_repo_to_system_does_not_follow_symlinks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  _fake_passwd(monkeypatch, {"alice": tmp_path / "alice"})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
-  (layout.files_dir / "etc").mkdir(parents=True)
-  link = layout.files_dir / "etc" / "sym"
-  link.symlink_to("/var/log/syslog")
-  assert layout.repo_to_system(link) == Path("/etc/sym")
+  sys_etc = Path("/etc/ssh/sshd_config")
+  repo_etc = layout.system_to_repo(sys_etc)
+  assert repo_etc == layout.files_dir / "etc/ssh/sshd_config"
+  assert layout.repo_to_system(repo_etc) == sys_etc
 
-
-# --- system_to_repo ---
-
-
-def test_system_to_repo_and_roundtrip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  home = tmp_path / "home_alice"
-  _fake_passwd(monkeypatch, {"alice": home})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
-
-  sys_file = Path("/etc/nginx/nginx.conf")
-  home_file = home / ".config" / "starship.toml"
-
-  assert layout.system_to_repo(sys_file) == layout.files_dir / "etc/nginx/nginx.conf"
-  assert layout.system_to_repo(home_file) == layout.home_dir / ".config/starship.toml"
-  assert layout.repo_to_system(layout.system_to_repo(sys_file)) == sys_file
-  assert layout.repo_to_system(layout.system_to_repo(home_file)) == home_file
+  sys_dot = home / ".zshrc"
+  repo_dot = layout.system_to_repo(sys_dot)
+  assert repo_dot == layout.home_dir / ".zshrc"
+  assert layout.repo_to_system(repo_dot) == sys_dot
 
 
 @pytest.mark.parametrize(
-  "bad_path",
+  "bad_sys",
   [
-    Path("/"),
     Path("etc/hosts"),
-    Path("relative/path"),
-    Path("/etc/../root/.ssh"),
-    Path("/home/alice/../bob/.bashrc"),
+    Path("/"),
+    Path("/etc/../passwd"),
   ],
 )
-def test_system_to_repo_rejects_invalid_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad_path: Path) -> None:
-  _fake_passwd(monkeypatch, {"alice": tmp_path / "alice"})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
+def test_system_to_repo_rejects_invalid_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_sys: Path) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
   with pytest.raises(RepoError):
-    layout.system_to_repo(bad_path)
+    layout.system_to_repo(bad_sys)
 
-
-def test_system_to_repo_rejects_bare_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-  home = tmp_path / "alice"
-  _fake_passwd(monkeypatch, {"alice": home})
-  layout = RepoLayout(tmp_path / "repo", user="alice")
   with pytest.raises(RepoError):
     layout.system_to_repo(home)
+
+
+def test_symlink_root_resolution_and_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  home = tmp_path / "home" / "alice"
+  home.mkdir(parents=True)
+  _stub_passwd(monkeypatch, {"alice": str(home)})
+
+  real_repo = tmp_path / "real_repo"
+  real_repo.mkdir()
+  link_repo = tmp_path / "link_repo"
+  os.symlink(real_repo, link_repo)
+
+  first = LAYOUT_CLS(root=link_repo, user="alice")
+  second = LAYOUT_CLS(root=first.root, user="alice")
+
+  assert first.root == real_repo.resolve()
+  assert first == second

@@ -13,7 +13,7 @@ from trued.common.errors import RepoError
 @click.command()
 @click.argument("path", type=click.Path(path_type=Path, file_okay=False))
 @click.pass_context
-def init(click_ctx: click.Context, path: Path) -> None:
+def init_cmd(click_ctx: click.Context, path: Path) -> None:
   """Initialize a new trued repository at PATH."""
   dry_run: bool = bool((click_ctx.obj or {}).get("dry_run", False))
   root = path.expanduser().resolve()
