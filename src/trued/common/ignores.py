@@ -14,22 +14,29 @@ def get_ignore_patterns() -> tuple[str, ...]:
     # Critical root-level directories (except /usr/local)
     r"^/(home|var|bin|sbin|lib|lib64|boot|dev|proc|sys|run|tmp|root|opt|srv|mnt|media)(/|$)",
     r"^/usr(?!/local(?:/|$))(/|$)",
-    # Package management and TLS certificates
+    # Package management, GPG keyring, backup mirrorlists, and TLS certificates
     r"^/etc/(pacman\.conf|ca-certificates)(/|$)",
+    r"^/etc/pacman\.d/gnupg(/|$)",
+    r"^/etc/pacman\.d/.*mirrorlist-backup$",
     # Identity, accounts, and privilege escalation
-    r"^/etc/((passwd|shadow|group|gshadow|subuid|subgid)-?|\.pwd\.lock|sudo\.conf|sudoers|doas\.conf)(/|$)",
+    r"^/etc/((passwd|shadow|group|gshadow|subuid|subgid)-?|\.pwd\.lock|sudo\.conf|sudoers(\.d)?|doas\.conf)(/|$)",
     # Auth, crypto, and security subsystems
     r"^/etc/(ssh|ssl|pki|security|polkit-1)(/|$)",
     # Storage, networking identity, and dynamic linker
     r"^/etc/(crypttab|fstab|mtab|nsswitch\.conf|hosts(\.(allow|deny))?|hostname|resolv\.conf|machine-id|ld\.so\.(cache|conf))(/|$)",
     # Boot, kernel, and hardware
     r"^/etc/(mkinitcpio\.conf|udev|dbus-1|adjtime)(/|$)",
-    # Systemd units
+    r"^/etc/mkinitcpio\.d/linux-cachyos\.preset$",
+    r"^/etc/X11/xorg\.conf\.d/00-keyboard\.conf$",
+    # Systemd units and stamp files
     r"^/etc/systemd/(system|user)(/|$)",
+    r"^/etc/\.updated$",
     # Login environment and OS metadata
     r"^/etc/(profile|localtime|os-release)(/|$)",
     # System-generated network configs
     r"^/etc/NetworkManager/system-connections(/|$)",
+    # Pacman merge/backup files
+    r"\.(pacnew|pacsave)$",
   )
 
 

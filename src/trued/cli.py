@@ -8,6 +8,7 @@ import click
 from trued import __app_name__, __version__
 from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
+from trued.commands.pull import pull_cmd
 from trued.commands.save import save_cmd
 from trued.common import paths, ui
 from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
@@ -68,6 +69,7 @@ def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: obj
 cli.add_command(init_cmd, name="init")
 cli.add_command(cleanup_cmd, name="cleanup")
 cli.add_command(save_cmd, name="save")
+cli.add_command(pull_cmd, name="pull")
 
 
 def main() -> None:

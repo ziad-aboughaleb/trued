@@ -55,6 +55,11 @@ def _collect_units(user: str | None = None) -> set[str]:
   return {line.split()[0] for line in _run_lines(cmd)}
 
 
+def _collect_repo_managed(layout: paths.RepoLayout) -> set[str]:
+  """Return absolute system paths already tracked in repo/files/ (strips mode/ns prefixes)."""
+  return {str(layout.repo_to_system(p)[0]) for p in paths.fast_scan(layout.files_dir)}
+
+
 def _format_list(name: str, items: list[str]) -> str:
   if not items:
     return f"{name}: list[str] = []\n"
@@ -103,12 +108,13 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
 
   with ThreadPoolExecutor(max_workers=4) as pool:
-    fut_managed = pool.submit(ignores.get_pacman_managed)
+    fut_pacman = pool.submit(ignores.get_pacman_managed)
+    fut_repo = pool.submit(_collect_repo_managed, layout)
     fut_pkgs = pool.submit(_collect_packages)
     fut_sys_units = pool.submit(_collect_units)
     fut_user_units = pool.submit(_collect_units, layout.user or None)
 
-    pacman_managed = fut_managed.result()
+    ignore_exact = fut_pacman.result() | fut_repo.result()
     drift_pkgs = sorted(fut_pkgs.result() - set(loaded.packages))
     drift_sys_units = sorted(fut_sys_units.result() - set(loaded.system_units))
     drift_user_units = sorted(fut_user_units.result() - set(loaded.user_units))
@@ -122,7 +128,7 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   errors: list[tuple[Path, str]] = []
 
   ignore_patterns = ignores.get_ignore_patterns()
-  for entry in paths.fast_scan("/", ignore_exact=pacman_managed, ignore_patterns=ignore_patterns):
+  for entry in paths.fast_scan("/", ignore_exact=ignore_exact, ignore_patterns=ignore_patterns):
     if entry.is_symlink():
       continue
     repo_dest = layout.system_to_repo(entry)
