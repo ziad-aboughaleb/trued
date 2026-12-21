@@ -1,0 +1,29 @@
+[project]
+name = "trued"
+version = "0.1.0"
+description = "Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux"
+readme = "README.md"
+authors = [{ name = "ziad-aboughaleb", email = "ziadaboughaleb@gmail.com" }]
+requires-python = ">=3.14"
+dependencies = ["click>=8.5.1", "pyalpm>=0.10.12"]
+classifiers = [
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[project.scripts]
+trued = "trued.cli:main"
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]
