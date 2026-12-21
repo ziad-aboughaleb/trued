@@ -2,62 +2,33 @@
 
 from __future__ import annotations
 
+import filecmp
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import click
 
-from trued.common import ignores, paths, runner, system, ui
-from trued.common.errors import CommandError
-from trued.core import modules
+from trued.common import ignores, paths, system, ui
+from trued.core import modules, packages, units
 
 
-def _run_lines(cmd: list[str]) -> set[str]:
-  """Run a command and return non-empty stripped stdout lines, or empty set on failure."""
-  try:
-    result = runner.run(cmd, capture=True, check=False)
-  except CommandError:
-    return set()
-  if result.returncode != 0:
-    return set()
-  return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+def _collect_repo_managed(layout: paths.RepoLayout) -> dict[Path, tuple[Path, paths.PathMeta]]:
+  """Map absolute system paths to (repo_path, PathMeta) for files tracked in repo/files/."""
+  managed: dict[Path, tuple[Path, paths.PathMeta]] = {}
+  for repo_path in paths.fast_scan(layout.files_dir):
+    sys_path, meta = layout.repo_to_system(repo_path)
+    managed[sys_path] = (repo_path, meta)
+  return managed
 
 
-def _collect_packages() -> set[str]:
-  """Return explicitly installed packages, prefixing foreign (AUR) ones with `aur:`."""
-  native = _run_lines(["pacman", "-Qqen"])
-  foreign = {f"aur:{pkg}" for pkg in _run_lines(["pacman", "-Qqem"])}
-  return native | foreign
-
-
-def _collect_units(user: str | None = None) -> set[str]:
-  """Return enabled systemd unit names for system or target user."""
-  if user:
-    cmd = [
-      "systemctl",
-      "--user",
-      "-M",
-      f"{user}@",
-      "list-unit-files",
-      "--state=enabled",
-      "--no-legend",
-      "--plain",
-    ]
-  else:
-    cmd = [
-      "systemctl",
-      "list-unit-files",
-      "--state=enabled",
-      "--no-legend",
-      "--plain",
-    ]
-  return {line.split()[0] for line in _run_lines(cmd)}
-
-
-def _collect_repo_managed(layout: paths.RepoLayout) -> set[str]:
-  """Return absolute system paths already tracked in repo/files/ (strips mode/ns prefixes)."""
-  return {str(layout.repo_to_system(p)[0]) for p in paths.fast_scan(layout.files_dir)}
+def _files_differ(sys_path: Path, repo_path: Path) -> bool:
+  """Return True if sys_path and repo_path differ in content or symlink target."""
+  if sys_path.is_symlink() or repo_path.is_symlink():
+    if sys_path.is_symlink() != repo_path.is_symlink():
+      return True
+    return sys_path.readlink() != repo_path.readlink()
+  return not filecmp.cmp(sys_path, repo_path, shallow=False)
 
 
 def _format_list(name: str, items: list[str]) -> str:
@@ -69,7 +40,7 @@ def _format_list(name: str, items: list[str]) -> str:
 
 def _write_unsorted_module(
   target: Path,
-  packages: list[str],
+  packages_list: list[str],
   system_units: list[str],
   user_units: list[str],
   *,
@@ -77,7 +48,7 @@ def _write_unsorted_module(
 ) -> None:
   if dry_run:
     ui.step("write", str(target), dry_run=True)
-    for pkg in packages:
+    for pkg in packages_list:
       ui.info(f"package: {pkg}")
     for unit in system_units:
       ui.info(f"system unit: {unit}")
@@ -89,7 +60,7 @@ def _write_unsorted_module(
     [
       '"""Auto-generated drift items from `trued save`."""',
       "",
-      _format_list("PACKAGES", packages),
+      _format_list("PACKAGES", packages_list),
       _format_list("SYSTEM_UNITS", system_units),
       _format_list("USER_UNITS", user_units),
     ]
@@ -102,7 +73,7 @@ def _write_unsorted_module(
 @click.option("--dry-run", is_flag=True, help="List what would be written without modifying the repo.")
 @click.pass_context
 def save_cmd(ctx: click.Context, dry_run: bool) -> None:
-  """Capture unmanaged packages, units, and files into repo/modules/99-unsorted.py and repo/unsorted/."""
+  """Capture unmanaged and out-of-sync declared items into the repo."""
   layout: paths.RepoLayout = ctx.obj["layout"]
   facts = system.detect_facts()
   loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
@@ -110,11 +81,12 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   with ThreadPoolExecutor(max_workers=4) as pool:
     fut_pacman = pool.submit(ignores.get_pacman_managed)
     fut_repo = pool.submit(_collect_repo_managed, layout)
-    fut_pkgs = pool.submit(_collect_packages)
-    fut_sys_units = pool.submit(_collect_units)
-    fut_user_units = pool.submit(_collect_units, layout.user or None)
+    fut_pkgs = pool.submit(packages.list_installed)
+    fut_sys_units = pool.submit(units.list_enabled)
+    fut_user_units = pool.submit(units.list_enabled, layout.user or None)
 
-    ignore_exact = fut_pacman.result() | fut_repo.result()
+    repo_managed = fut_repo.result()
+    ignore_exact = fut_pacman.result() | {str(p) for p in repo_managed}
     drift_pkgs = sorted(fut_pkgs.result() - set(loaded.packages))
     drift_sys_units = sorted(fut_sys_units.result() - set(loaded.system_units))
     drift_user_units = sorted(fut_user_units.result() - set(loaded.user_units))
@@ -123,10 +95,36 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   if drift_pkgs or drift_sys_units or drift_user_units:
     _write_unsorted_module(unsorted_mod, drift_pkgs, drift_sys_units, drift_user_units, dry_run=dry_run)
 
-  unsorted_dir = layout.root / "unsorted"
   saved_files: list[Path] = []
+  updated_files: list[Path] = []
   errors: list[tuple[Path, str]] = []
 
+  # 1. Update declared files that are out of sync (skipping `ns.` prefixed files)
+  for sys_path, (repo_path, meta) in sorted(repo_managed.items()):
+    if meta.no_sync or not (sys_path.exists() or sys_path.is_symlink()):
+      continue
+    try:
+      if not _files_differ(sys_path, repo_path):
+        continue
+      if dry_run:
+        ui.step("update", str(repo_path), dry_run=True)
+        updated_files.append(repo_path)
+        continue
+      if sys_path.is_symlink():
+        if repo_path.exists() or repo_path.is_symlink():
+          repo_path.unlink()
+        repo_path.symlink_to(sys_path.readlink())
+      else:
+        if repo_path.is_symlink():
+          repo_path.unlink()
+        shutil.copy2(sys_path, repo_path)
+      ui.step("update", str(repo_path))
+      updated_files.append(repo_path)
+    except OSError as exc:
+      errors.append((sys_path, str(exc)))
+
+  # 2. Save untracked drift files into repo/unsorted/
+  unsorted_dir = layout.root / "unsorted"
   ignore_patterns = ignores.get_ignore_patterns()
   for entry in paths.fast_scan("/", ignore_exact=ignore_exact, ignore_patterns=ignore_patterns):
     if entry.is_symlink():
@@ -152,7 +150,8 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
     f"{verb}: {len(drift_pkgs)} package(s), "
     f"{len(drift_sys_units)} system unit(s), "
     f"{len(drift_user_units)} user unit(s), "
-    f"{len(saved_files)} file(s)."
+    f"{len(updated_files)} updated file(s), "
+    f"{len(saved_files)} new file(s)."
   )
   for path, msg in errors:
     ui.warn(f"Failed to save {path}: {msg}")

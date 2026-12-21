@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 import click
+
 from trued.common import paths, ui
 from trued.common.errors import RepoError
 
