@@ -1,8 +1,7 @@
-"""Subprocess runner with explicit dry-run, sudo, and error handling."""
+"""Subprocess runner with explicit dry-run and error handling."""
 
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -15,7 +14,6 @@ from trued.common.errors import CommandError
 def run(
   cmd: Sequence[str],
   *,
-  sudo: bool = False,
   dry_run: bool = False,
   capture: bool = False,
   check: bool = True,
@@ -23,14 +21,11 @@ def run(
   env: Mapping[str, str] | None = None,
   timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-  """Execute a command with optional sudo, dry-run logging, and error wrapping."""
+  """Execute a command with optional dry-run logging and error wrapping."""
   if not cmd or not cmd[0]:
     raise CommandError("Cannot execute an empty command")
 
   full_cmd = list(cmd)
-  if sudo and os.geteuid() != 0:
-    full_cmd = ["sudo", "--", *full_cmd]
-
   if dry_run:
     ui.step("run", shlex.join(full_cmd), dry_run=True)
     return subprocess.CompletedProcess(full_cmd, 0, stdout="", stderr="")
@@ -55,9 +50,8 @@ def run(
     raise CommandError(f"Failed to run {full_cmd[0]}: {exc}") from exc
 
   if check and result.returncode != 0:
-    detail = (result.stderr or result.stdout or "").strip() if capture else ""
     msg = f"Command failed ({result.returncode}): {shlex.join(full_cmd)}"
-    if detail:
+    if capture and (detail := (result.stderr or result.stdout or "").strip()):
       msg = f"{msg}\n{detail}"
     raise CommandError(msg)
 

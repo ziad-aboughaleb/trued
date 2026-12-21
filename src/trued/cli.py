@@ -1,5 +1,3 @@
-"""CLI entrypoint for trued."""
-
 from __future__ import annotations
 
 import os
@@ -11,8 +9,9 @@ from trued import __app_name__, __version__
 from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
 from trued.commands.save import save_cmd
-from trued.common import paths, state, ui
+from trued.common import paths, ui
 from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
+from trued.core import state
 
 
 def _require_repo() -> paths.RepoLayout:
@@ -21,20 +20,17 @@ def _require_repo() -> paths.RepoLayout:
     ui.warn("No repository initialized yet.")
     ui.info("Run: trued init <path>")
     raise RepoError(f"State file not found: {state.STATE_FILE}")
-
   try:
     root = state.load_repo_path()
   except StateError as exc:
     ui.warn("Repository state file is invalid or unreadable.")
     ui.info("Run: trued init <path>")
     raise RepoError(str(exc)) from exc
-
   layout = paths.RepoLayout(root=root)
-  if not layout.is_valid():
+  if layout.missing():
     ui.warn(f"Repository at {root} is missing or incomplete.")
     ui.info(f"Run: trued init {root}")
     raise RepoError(f"Invalid repository: {root}")
-
   state.sync_managed_files(layout)
   return layout
 
@@ -45,16 +41,12 @@ def _require_repo() -> paths.RepoLayout:
 def cli(click_ctx: click.Context) -> None:
   """Minimal, strict, drift-aware declarative system and dotfile manager."""
   click_ctx.ensure_object(dict)
-
   if click_ctx.invoked_subcommand is None:
     return
-
   if os.geteuid() != 0:
     raise PrivilegeError("trued requires root privileges. Run with sudo.")
-
   if click_ctx.invoked_subcommand == "init":
     return
-
   click_ctx.obj["layout"] = _require_repo()
 
 
@@ -65,7 +57,7 @@ def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: obj
   if layout is None and state.STATE_FILE.exists():
     try:
       candidate = paths.RepoLayout(root=state.load_repo_path())
-      if candidate.is_valid():
+      if not candidate.missing():
         layout = candidate
     except StateError:
       return
@@ -79,11 +71,14 @@ cli.add_command(save_cmd, name="save")
 
 
 def main() -> None:
-  """Run the CLI with centralized TruedError handling."""
+  """Run the CLI with centralized error handling."""
   try:
     cli(standalone_mode=True)
   except TruedError as exc:
     ui.error(str(exc))
+    sys.exit(1)
+  except Exception as exc:
+    ui.trace(exc)
     sys.exit(1)
 
 

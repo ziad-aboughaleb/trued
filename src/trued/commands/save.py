@@ -8,9 +8,9 @@ from pathlib import Path
 
 import click
 
-from trued.common import paths, runner, system, ui
+from trued.common import ignores, paths, runner, system, ui
 from trued.common.errors import CommandError
-from trued.core import ignores, modules
+from trued.core import modules
 
 
 def _run_lines(cmd: list[str]) -> set[str]:
@@ -72,7 +72,14 @@ def _write_unsorted_module(
 ) -> None:
   if dry_run:
     ui.step("write", str(target), dry_run=True)
+    for pkg in packages:
+      ui.info(f"package: {pkg}")
+    for unit in system_units:
+      ui.info(f"system unit: {unit}")
+    for unit in user_units:
+      ui.info(f"user unit: {unit}")
     return
+
   content = "\n".join(
     [
       '"""Auto-generated drift items from `trued save`."""',
@@ -87,24 +94,24 @@ def _write_unsorted_module(
 
 
 @click.command("save")
-@click.option("--dry-run", is_flag=True, help="Show what would be saved without modifying the repo.")
+@click.option("--dry-run", is_flag=True, help="List what would be written without modifying the repo.")
 @click.pass_context
 def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   """Capture unmanaged packages, units, and files into repo/modules/99-unsorted.py and repo/unsorted/."""
   layout: paths.RepoLayout = ctx.obj["layout"]
   facts = system.detect_facts()
-  loaded = modules.load_modules(layout, facts)
+  loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
 
   with ThreadPoolExecutor(max_workers=4) as pool:
-    fut_ignores = pool.submit(ignores.build_ignore_patterns, layout)
+    fut_managed = pool.submit(ignores.get_pacman_managed)
     fut_pkgs = pool.submit(_collect_packages)
     fut_sys_units = pool.submit(_collect_units)
     fut_user_units = pool.submit(_collect_units, layout.user or None)
 
-    ignore_rules = fut_ignores.result()
-    drift_pkgs = sorted(fut_pkgs.result() - set(loaded["PACKAGES"]))
-    drift_sys_units = sorted(fut_sys_units.result() - set(loaded["SYSTEM_UNITS"]))
-    drift_user_units = sorted(fut_user_units.result() - set(loaded["USER_UNITS"]))
+    pacman_managed = fut_managed.result()
+    drift_pkgs = sorted(fut_pkgs.result() - set(loaded.packages))
+    drift_sys_units = sorted(fut_sys_units.result() - set(loaded.system_units))
+    drift_user_units = sorted(fut_user_units.result() - set(loaded.user_units))
 
   unsorted_mod = layout.modules_dir / "99-unsorted.py"
   if drift_pkgs or drift_sys_units or drift_user_units:
@@ -114,7 +121,10 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   saved_files: list[Path] = []
   errors: list[tuple[Path, str]] = []
 
-  for entry in ignores.iter_unignored_files(ignore_rules, include_symlinks=False):
+  ignore_patterns = ignores.get_ignore_patterns()
+  for entry in paths.fast_scan("/", ignore_exact=pacman_managed, ignore_patterns=ignore_patterns):
+    if entry.is_symlink():
+      continue
     repo_dest = layout.system_to_repo(entry)
     rel = repo_dest.relative_to(layout.files_dir)
     dest = unsorted_dir / rel

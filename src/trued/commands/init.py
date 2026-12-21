@@ -7,8 +7,9 @@ from pathlib import Path
 
 import click
 
-from trued.common import paths, state, ui
+from trued.common import paths, ui
 from trued.common.errors import RepoError
+from trued.core import state
 
 
 def _chown_to_sudo_user(path: Path) -> None:
@@ -21,22 +22,29 @@ def _chown_to_sudo_user(path: Path) -> None:
 
 @click.command()
 @click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
-@click.argument("path", type=click.Path(path_type=Path, file_okay=False))
+@click.argument(
+  "path",
+  cls=ui.StyledArgument,
+  type=click.Path(path_type=Path, file_okay=False),
+  help="Directory where the repository will be created.",
+)
 @click.pass_context
 def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
   """Initialize a new trued repository at PATH."""
   effective_dry_run: bool = bool(dry_run or (click_ctx.obj or {}).get("dry_run", False))
-  root = path.expanduser().resolve()
-  layout = paths.RepoLayout(root=root)
+  layout = paths.RepoLayout(root=path)
+  root = layout.root
+  required = (layout.files_dir, layout.home_dir, layout.modules_dir)
 
   already_valid = False
   if root.exists():
     if not root.is_dir():
       raise RepoError(f"Path is not a directory: {root}")
-    if layout.is_valid():
+    missing = layout.missing()
+    if not missing:
       already_valid = True
     else:
-      matched = sum(1 for d in layout.required_paths if d.is_dir())
+      matched = len(required) - len(missing)
       if matched < 2 and any(root.iterdir()):
         raise RepoError(f"Directory is not empty: {root}")
 
@@ -48,7 +56,7 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
       ui.ok(f"Adopted existing repository at {root}")
     return
 
-  for directory in layout.required_paths:
+  for directory in required:
     ui.step("mkdir", str(directory), dry_run=effective_dry_run)
     if not effective_dry_run:
       try:

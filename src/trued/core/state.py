@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -40,10 +41,13 @@ def _read_state() -> dict[str, object]:
 
 
 def _write_state(data: dict[str, object]) -> None:
+  tmp = STATE_FILE.with_suffix(".tmp")
   try:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
   except OSError as exc:
+    tmp.unlink(missing_ok=True)
     raise StateError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
 
 
@@ -54,6 +58,17 @@ def _read_str_set(data: dict[str, object], key: str) -> set[str]:
   return {item for item in raw if isinstance(item, str)}
 
 
+def _scan_declared(layout: paths.RepoLayout, source_dir: Path) -> set[str]:
+  if not source_dir.is_dir():
+    return set()
+  return {layout.repo_to_system(entry)[0].as_posix() for entry in paths.fast_scan(source_dir)}
+
+
+def _exists(path_str: str) -> bool:
+  p = Path(path_str)
+  return p.exists() or p.is_symlink()
+
+
 def save_repo_path(root: Path) -> Path:
   """Persist resolved repo root path in STATE_FILE."""
   resolved = root.expanduser().resolve()
@@ -61,61 +76,52 @@ def save_repo_path(root: Path) -> Path:
   data["repo_path"] = str(resolved)
   data.setdefault("files", [])
   data.setdefault("home", [])
+  data.setdefault("drift", [])
   _write_state(data)
   return resolved
 
 
 def load_repo_path() -> Path:
   """Read saved repo root path from STATE_FILE."""
-  data = _read_state()
-  saved = data.get("repo_path")
-  if not isinstance(saved, str):
+  saved = _read_state().get("repo_path")
+  if not isinstance(saved, str) or not saved.strip():
     raise RepoError("Repository not initialized")
-  saved = saved.strip()
-  if not saved:
-    raise RepoError("Repository pointer is empty")
-  return Path(saved)
+  return Path(saved.strip())
 
 
 def load_managed_files() -> dict[str, set[str]]:
-  """Return persisted managed paths grouped by source ('files' and 'home')."""
+  """Return persisted managed paths grouped by source ('files', 'home', and 'drift')."""
   data = _read_state()
   return {
     "files": _read_str_set(data, "files"),
     "home": _read_str_set(data, "home"),
+    "drift": _read_str_set(data, "drift"),
   }
 
 
 def sync_managed_files(layout: paths.RepoLayout) -> dict[str, set[str]]:
-  """Add newly declared repo/home files and drop entries missing from both repo and disk."""
+  """Update managed files and move entries removed from repo (but still on disk) to drift."""
   if not layout.files_dir.is_dir():
     raise RepoError(f"Missing files directory: {layout.files_dir}")
 
-  declared_files: set[str] = set()
-  for entry in layout.files_dir.rglob("*"):
-    if entry.is_file() or entry.is_symlink():
-      sys_path, _ = layout.repo_to_system(entry)
-      declared_files.add(sys_path.as_posix())
-
-  declared_home: set[str] = set()
-  home_dir = getattr(layout, "home_dir", None)
-  if isinstance(home_dir, Path) and home_dir.is_dir():
-    for entry in home_dir.rglob("*"):
-      if entry.is_file() or entry.is_symlink():
-        rel = entry.relative_to(home_dir)
-        declared_home.add((layout.home_path / rel).as_posix())
+  declared_files = _scan_declared(layout, layout.files_dir)
+  declared_home = _scan_declared(layout, layout.home_dir)
+  all_declared = declared_files | declared_home
 
   data = _read_state()
   current_files = _read_str_set(data, "files")
   current_home = _read_str_set(data, "home")
+  current_drift = _read_str_set(data, "drift")
 
-  updated_files = declared_files | {p for p in current_files if Path(p).exists() or Path(p).is_symlink()}
-  updated_home = declared_home | {p for p in current_home if Path(p).exists() or Path(p).is_symlink()}
+  # Previously tracked paths no longer in the repo, but still present on disk
+  removed_from_repo = (current_files | current_home | current_drift) - all_declared
+  updated_drift = {p for p in removed_from_repo if _exists(p)}
 
-  if updated_files != current_files or updated_home != current_home:
-    data["files"] = sorted(updated_files)
-    data["home"] = sorted(updated_home)
+  if declared_files != current_files or declared_home != current_home or updated_drift != current_drift:
+    data["files"] = sorted(declared_files)
+    data["home"] = sorted(declared_home)
+    data["drift"] = sorted(updated_drift)
     _write_state(data)
 
   _prune_state_dir()
-  return {"files": updated_files, "home": updated_home}
+  return {"files": declared_files, "home": declared_home, "drift": updated_drift}

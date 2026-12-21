@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,15 @@ _PCI_GPU_VENDORS: dict[str, str] = {
   "0x8086": "intel",
 }
 
+_ARM_CPU_IMPLEMENTERS: dict[str, str] = {
+  "0x41": "arm",
+  "0x51": "qualcomm",
+  "0x61": "apple",
+}
+
+_CARD_RE = re.compile(r"^card\d+$")
 _LAPTOP_CHASSIS_TYPES: frozenset[str] = frozenset({"8", "9", "10", "14", "30", "31", "32"})
+_DESKTOP_CHASSIS_TYPES: frozenset[str] = frozenset({"3", "4", "5", "6", "7", "15", "16", "17", "23", "24", "35"})
 
 
 @dataclass(frozen=True)
@@ -25,38 +34,55 @@ class SystemFacts:
   is_laptop: bool
 
 
+def _read_text(path: Path) -> str | None:
+  try:
+    return path.read_text(encoding="utf-8").strip()
+  except OSError:
+    return None
+
+
 def _detect_hostname() -> str:
   return socket.gethostname()
 
 
 def _detect_cpu_vendor(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
-  try:
-    for line in cpuinfo.read_text(encoding="utf-8").splitlines():
-      if line.startswith("vendor_id"):
-        raw = line.split(":", 1)[1].strip().lower()
-        if "amd" in raw:
-          return "amd"
-        if "intel" in raw:
-          return "intel"
-        return raw
-  except OSError:
-    pass
+  text = _read_text(cpuinfo)
+  if not text:
+    return "unknown"
+
+  for line in text.splitlines():
+    if line.startswith("vendor_id"):
+      raw = line.split(":", 1)[1].strip().lower()
+      if "amd" in raw:
+        return "amd"
+      if "intel" in raw:
+        return "intel"
+      return raw
+    if line.startswith("CPU implementer"):
+      raw = line.split(":", 1)[1].strip().lower()
+      return _ARM_CPU_IMPLEMENTERS.get(raw, raw)
+
   return "unknown"
 
 
 def _detect_gpu_vendors(drm_dir: Path = Path("/sys/class/drm")) -> tuple[str, ...]:
   vendors: list[str] = []
   try:
-    for card in sorted(drm_dir.glob("card[0-9]*")):
-      vendor_file = card / "device" / "vendor"
-      if not vendor_file.is_file():
-        continue
-      vendor_id = vendor_file.read_text(encoding="utf-8").strip().lower()
-      name = _PCI_GPU_VENDORS.get(vendor_id, vendor_id)
-      if name not in vendors:
-        vendors.append(name)
+    entries = sorted(drm_dir.iterdir())
   except OSError:
-    pass
+    return ()
+
+  for card in entries:
+    if not _CARD_RE.fullmatch(card.name):
+      continue
+    vendor_id = _read_text(card / "device" / "vendor")
+    if not vendor_id:
+      continue
+    key = vendor_id.lower()
+    name = _PCI_GPU_VENDORS.get(key, key)
+    if name not in vendors:
+      vendors.append(name)
+
   return tuple(vendors)
 
 
@@ -64,20 +90,25 @@ def _detect_is_laptop(
   chassis_file: Path = Path("/sys/class/dmi/id/chassis_type"),
   power_supply_dir: Path = Path("/sys/class/power_supply"),
 ) -> bool:
-  try:
-    if chassis_file.is_file():
-      chassis = chassis_file.read_text(encoding="utf-8").strip()
-      if chassis in _LAPTOP_CHASSIS_TYPES:
-        return True
-  except OSError:
-    pass
+  chassis = _read_text(chassis_file)
+  if chassis in _LAPTOP_CHASSIS_TYPES:
+    return True
+  if chassis in _DESKTOP_CHASSIS_TYPES:
+    return False
 
   try:
-    for supply in power_supply_dir.iterdir():
-      if supply.name.startswith("BAT"):
-        return True
+    supplies = list(power_supply_dir.iterdir())
   except OSError:
-    pass
+    return False
+
+  for supply in supplies:
+    if _read_text(supply / "type") != "Battery":
+      continue
+    scope = _read_text(supply / "scope")
+    if scope == "Device":
+      continue
+    if supply.name.startswith("BAT"):
+      return True
 
   return False
 
@@ -90,3 +121,11 @@ def detect_facts() -> SystemFacts:
     gpu_vendors=_detect_gpu_vendors(),
     is_laptop=_detect_is_laptop(),
   )
+
+
+if __name__ == "__main__":
+  import json
+  from dataclasses import asdict
+
+  facts = detect_facts()
+  print(json.dumps(asdict(facts), indent=2))
