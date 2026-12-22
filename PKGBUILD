@@ -19,6 +19,10 @@ makedepends=(
 checkdepends=(
   'python-pytest'
 )
+optdepends=(
+  'devtools: build AUR packages in a clean chroot'
+  'git: clone AUR package repositories'
+)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
@@ -29,13 +33,15 @@ build() {
 
 check() {
   cd "$pkgname-$pkgver"
-  pytest
+  python -m installer --destdir=test-env dist/*.whl
+  local site_packages
+  site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
+  PYTHONPATH="$PWD/test-env/$site_packages" pytest
 }
 
 package() {
   cd "$pkgname-$pkgver"
   python -m installer --destdir="$pkgdir" dist/*.whl
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-  # Uncomment if you have a LICENSE file in the repo:
-  # install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
