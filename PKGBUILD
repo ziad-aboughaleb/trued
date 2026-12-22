@@ -10,6 +10,8 @@ depends=(
   'python>=3.14'
   'python-click>=8.5.1'
   'pyalpm>=0.10.12'
+  'devtools'
+  'git'
 )
 makedepends=(
   'python-build'

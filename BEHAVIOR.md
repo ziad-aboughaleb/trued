@@ -63,13 +63,14 @@
 - **Output:** Exit `0`; logs summary counts and per-file `OSError` warnings.
 - **Side effects:** Writes `<repo>/modules/99-unsorted.py` when package/unit drift exists, updates differing non-`ns.` entries in `files/`, and copies untracked non-symlink, non-ignored files into `<repo>/unsorted/`.
 
-| Case                                         | Input                                                                       | Expected Behavior / Output                                                 | Source |
-| :------------------------------------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------- | :----- |
-| Package/unit/file drift                      | Extra packages (`aur:` prefixed), units, modified `files/`, untracked files | Writes `99-unsorted.py`, updates `files/`, copies untracked to `unsorted/` | `test` |
-| Escaped systemd unit name                    | `mnt-my\x2ddrive.mount`                                                     | JSON-escaped in `99-unsorted.py`; reloads with literal `\x2d`              | `test` |
-| `ns.` counterpart in `files/` or `unsorted/` | `ns.secret.conf` in `files/` or `unsorted/`                                 | Skipped in both repo update and `unsorted/` capture                        | `test` |
-| Custom `home_path` outside `/home/`          | `fast_scan("/")` encounters `layout.home_path`                              | Skipped via `ignore_exact` and `files_dir` guard without `ValueError`      | `test` |
-| Dry-run                                      | `--dry-run`                                                                 | Does not create `99-unsorted.py` or `unsorted/` or update `files/`         | `test` |
+| Case                                         | Input                                                                       | Expected Behavior / Output                                                                                     | Source |
+| :------------------------------------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :----- |
+| Package/unit/file drift                      | Extra packages (`aur:` prefixed), units, modified `files/`, untracked files | Merges new drift into existing `99-unsorted.py` (via `ast`), updates `files/`, copies untracked to `unsorted/` | `test` |
+| Escaped systemd unit name                    | `mnt-my\x2ddrive.mount`                                                     | JSON-escaped in `99-unsorted.py`; reloads with literal `\x2d`                                                  | `test` |
+| `ns.` counterpart in `files/` or `unsorted/` | `ns.secret.conf` in `files/` or `unsorted/`                                 | Skipped in both repo update and `unsorted/` capture                                                            | `test` |
+| Custom `home_path` outside `/home/`          | `fast_scan("/")` encounters `layout.home_path`                              | Skipped via `ignore_exact` and `files_dir` guard without `ValueError`                                          | `test` |
+| Dry-run                                      | `--dry-run`                                                                 | Does not create `99-unsorted.py` or `unsorted/` or update `files/`                                             | `test` |
+| Incremental drift                            | `99-unsorted.py` already exists with prior sections                         | Unions new drift with existing `PACKAGES`, `SYSTEM_UNITS`, and `USER_UNITS` without overwriting                | `test` |
 
 ### `trued.commands.pull`
 
@@ -183,7 +184,6 @@
 - **[Untested]** `packages.install()` when `shutil.chown` raises `LookupError`/`PermissionError` for an unknown user, and live `mkarchroot`/`makechrootpkg`/`pacman` runs.
 - **[Untested]** `init_cmd` with non-integer `SUDO_UID`/`SUDO_GID` under `euid == 0`.
 - **[Untested]** `RepoLayout` default user resolution when `SUDO_USER` overrides `USER`.
-- **[Untested]** `save_cmd` when `modules/99-unsorted.py` already exists and new drift appears (overwrites `99-unsorted.py` with only the new delta).
 - **[Untested]** `units.disable()` with a non-`None` `user` parameter.
 - **[Untested]** `runner.run()` with `timeout=float("nan")` on a slow subprocess (Python `subprocess.run` does not enforce `NaN` timeouts).
 - **[Ambiguity — `PKGBUILD`]** `pyproject.toml` pins `uv_build>=0.13.14,<0.14.0`, whereas Arch Linux repositories currently ship `python-uv-build 0.14.0-1`; `sha256sums=('SKIP')` in `PKGBUILD` must be updated once tag `v0.1.0` is published.

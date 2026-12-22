@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pyalpm
 import pytest
 from click.testing import CliRunner
+
 from trued.commands import save as _mod
 from trued.common import ignores as _ignores_mod
 from trued.common import paths as _paths_mod

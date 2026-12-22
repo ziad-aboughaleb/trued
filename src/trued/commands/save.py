@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import click
+
 from trued.common import ignores, paths, system, ui
 from trued.core import modules, packages, units
 

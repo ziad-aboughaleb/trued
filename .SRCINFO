@@ -12,6 +12,8 @@ pkgbase = trued
 	depends = python>=3.14
 	depends = python-click>=8.5.1
 	depends = pyalpm>=0.10.12
+	depends = devtools
+	depends = git
 	optdepends = devtools: build AUR packages in a clean chroot
 	optdepends = git: clone AUR package repositories
 	source = trued-0.1.0.tar.gz::https://github.com/ziad-aboughaleb/trued/archive/refs/tags/v0.1.0.tar.gz
