@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import filecmp
 import json
 import shutil
@@ -9,9 +10,29 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import click
-
 from trued.common import ignores, paths, system, ui
 from trued.core import modules, packages, units
+
+
+def _read_existing_unsorted(target: Path) -> tuple[set[str], set[str], set[str]]:
+  """Return existing (PACKAGES, SYSTEM_UNITS, USER_UNITS) from 99-unsorted.py."""
+  if not target.is_file():
+    return set(), set(), set()
+  tree = ast.parse(target.read_text(encoding="utf-8"), filename=str(target))
+  data: dict[str, set[str]] = {
+    "PACKAGES": set(),
+    "SYSTEM_UNITS": set(),
+    "USER_UNITS": set(),
+  }
+  for node in tree.body:
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in data:
+      if node.value is not None:
+        data[node.target.id] = set(ast.literal_eval(node.value))
+    elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+      name = node.targets[0].id
+      if name in data:
+        data[name] = set(ast.literal_eval(node.value))
+  return data["PACKAGES"], data["SYSTEM_UNITS"], data["USER_UNITS"]
 
 
 def _collect_repo_managed(layout: paths.RepoLayout) -> dict[Path, tuple[Path, paths.PathMeta]]:
@@ -115,7 +136,14 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
 
   unsorted_mod = layout.modules_dir / "99-unsorted.py"
   if drift_pkgs or drift_sys_units or drift_user_units:
-    _write_unsorted_module(unsorted_mod, drift_pkgs, drift_sys_units, drift_user_units, dry_run=dry_run)
+    existing_pkgs, existing_sys, existing_user = _read_existing_unsorted(unsorted_mod)
+    _write_unsorted_module(
+      unsorted_mod,
+      sorted(existing_pkgs | set(drift_pkgs)),
+      sorted(existing_sys | set(drift_sys_units)),
+      sorted(existing_user | set(drift_user_units)),
+      dry_run=dry_run,
+    )
 
   saved_files: list[Path] = []
   updated_files: list[Path] = []

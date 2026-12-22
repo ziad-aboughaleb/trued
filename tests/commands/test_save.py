@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pyalpm
 import pytest
 from click.testing import CliRunner
-
 from trued.commands import save as _mod
 from trued.common import ignores as _ignores_mod
 from trued.common import paths as _paths_mod
@@ -237,3 +236,37 @@ def test_save_handles_untracked_file_under_custom_home_without_crashing(
 
   res = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout_custom})
   assert res.exit_code == 0, f"Unexpected crash: {res.exception!r}"
+
+
+def test_save_preserves_existing_unsorted_items_on_incremental_drift(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """Incremental save runs must merge new drift into 99-unsorted.py instead of overwriting prior sections."""
+  layout, _, _ = _setup_save_boundaries(
+    tmp_path,
+    monkeypatch,
+    installed_native="htop\n",
+    sys_units="",
+  )
+
+  # Run 1: only package drift
+  res1 = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout})
+  assert res1.exit_code == 0
+
+  # Run 2: introduce system unit drift (packages are already in 99-unsorted.py)
+  orig_run = subprocess.run
+
+  def fake_run_with_unit(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    if "list-unit-files" in cmd and "--user" not in cmd:
+      return subprocess.CompletedProcess(cmd, 0, stdout="sshd.service enabled\n", stderr="")
+    return orig_run(cmd, **_kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fake_run_with_unit)
+
+  res2 = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout})
+  assert res2.exit_code == 0
+
+  reloaded = CONTRACT.load_modules(layout, CONTRACT.detect_facts())
+  assert reloaded.packages == ["htop"]
+  assert reloaded.system_units == ["sshd.service"]
