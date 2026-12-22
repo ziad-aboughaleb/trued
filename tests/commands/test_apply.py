@@ -200,7 +200,7 @@ POST_HOOKS = ["echo done"]
   # Second run: modify ns_target on disk -> apply overwrites it back to repo copy; secret hook must NOT fire
   cmds.clear()
   ns_target.write_text("user-modified")
-  res2 = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
+  res2 = CliRunner().invoke(CONTRACT.apply_cmd, ["-y"], obj={"layout": layout})
   assert res2.exit_code == 0
   assert ns_target.read_text() == "initial"
   assert ["sh", "-c", "echo reload-secret"] not in cmds
