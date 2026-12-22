@@ -11,3 +11,9 @@ wheels/
 
 # Caches
 *cache
+
+# makepkg artifacts
+src/trued-*/
+pkg/
+*.tar.gz
+*.pkg.tar.zst
