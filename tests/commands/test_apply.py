@@ -151,7 +151,7 @@ def test_apply_enforces_files_symlinks_nosync_packages_units_and_hooks(
   repo_secret.parent.mkdir(parents=True)
   repo_secret.write_text("top-secret")
 
-  # 2. No-sync system file: created if missing, NOT overwritten once differing
+  # 2. No-sync system file: ns. is strictly a save flag; apply always overwrites when differing
   ns_target = sys_root / "local.conf"
   repo_ns = layout.files_dir / ns_target.relative_to("/").with_name("ns.local.conf")
   repo_ns.write_text("initial")
@@ -197,12 +197,12 @@ POST_HOOKS = ["echo done"]
   assert ["sh", "-c", "echo reload-secret"] in cmds
   assert ["sh", "-c", "echo done"] in cmds
 
-  # Second run: modify ns_target on disk -> must remain untouched (no-sync) and secret hook must NOT fire
+  # Second run: modify ns_target on disk -> apply overwrites it back to repo copy; secret hook must NOT fire
   cmds.clear()
   ns_target.write_text("user-modified")
   res2 = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
   assert res2.exit_code == 0
-  assert ns_target.read_text() == "user-modified"
+  assert ns_target.read_text() == "initial"
   assert ["sh", "-c", "echo reload-secret"] not in cmds
 
 
@@ -219,9 +219,7 @@ def test_apply_home_symlink_does_not_falsely_trigger_change_hook_when_already_sy
   disk_dot = fake_home / ".zshrc"
   disk_dot.symlink_to(repo_dot)
 
-  (layout.modules_dir / "hooks.py").write_text(
-    f"CHANGE_HOOKS = {{{str(disk_dot)!r}: ['echo home-changed']}}\n"
-  )
+  (layout.modules_dir / "hooks.py").write_text(f"CHANGE_HOOKS = {{{str(disk_dot)!r}: ['echo home-changed']}}\n")
 
   res = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
   assert res.exit_code == 0

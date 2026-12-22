@@ -91,7 +91,9 @@ def test_output_helpers_route_stdout_vs_stderr(capsys: pytest.CaptureFixture[str
   assert "failed" not in captured.out
 
 
-def test_confirm_non_interactive_always_false(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_confirm_non_interactive_always_false(
+  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
   monkeypatch.setattr(sys, "stdin", _FakeTTY(tty=False))
   assert CONTRACT.confirm("Proceed?", default=True) is False
   assert CONTRACT.confirm("Proceed?", default=False) is False

@@ -138,7 +138,9 @@ def test_detect_facts_gpu_vendors_dedup_sort_and_filter(monkeypatch: pytest.Monk
     pytest.param("2", {"BAT0": {"type": "Battery"}}, True, id="unknown_chassis_falls_back_to_bat"),
     pytest.param(None, {"BAT1": {"type": "Battery", "scope": "System"}}, True, id="missing_chassis_bat1"),
     pytest.param(None, {"hidpp_battery_0": {"type": "Battery", "scope": "Device"}}, False, id="mouse_battery_ignored"),
-    pytest.param(None, {"BAT_MOUSE": {"type": "Battery", "scope": "Device"}}, False, id="bat_prefix_device_scope_ignored"),
+    pytest.param(
+      None, {"BAT_MOUSE": {"type": "Battery", "scope": "Device"}}, False, id="bat_prefix_device_scope_ignored"
+    ),
     pytest.param(None, {"AC0": {"type": "Mains"}}, False, id="mains_only"),
     pytest.param(None, None, False, id="no_dmi_no_power_supply"),
   ],

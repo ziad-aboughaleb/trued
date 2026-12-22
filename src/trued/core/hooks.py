@@ -32,6 +32,8 @@ def detect_changed(layout: paths.RepoLayout) -> set[Path]:
       sys_path, meta = layout.repo_to_system(repo_path)
       if meta.no_sync:
         continue
+      if base == layout.home_dir and sys_path.is_symlink() and sys_path.readlink() == repo_path:
+        continue
       if not (sys_path.exists() or sys_path.is_symlink()) or _files_differ(sys_path, repo_path):
         changed.add(sys_path)
   return changed

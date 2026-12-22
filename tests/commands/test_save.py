@@ -156,9 +156,7 @@ def test_save_captures_drift_packages_units_updated_files_and_untracked(
     sys_units="sshd.service enabled\nbluetooth.service enabled\n",
     user_units="pipewire.service enabled\n",
   )
-  (layout.modules_dir / "01-base.py").write_text(
-    "PACKAGES = ['git']\nSYSTEM_UNITS = ['sshd.service']\n"
-  )
+  (layout.modules_dir / "01-base.py").write_text("PACKAGES = ['git']\nSYSTEM_UNITS = ['sshd.service']\n")
 
   # Declared managed file (out of sync) and ns. file (must NOT be updated)
   repo_app = layout.files_dir / managed_disk.relative_to("/")
@@ -168,9 +166,14 @@ def test_save_captures_drift_packages_units_updated_files_and_untracked(
   repo_ns = layout.files_dir / ns_disk.relative_to("/").with_name("ns.secret.conf")
   repo_ns.write_text("original-in-repo")
 
-  # Untracked file, ignored file, and symlink under fake_root (symlink & ignored skipped)
+  # Untracked file, ns.-counterpart in unsorted/, ignored file, and symlink under fake_root
   untracked = fake_root / "custom.conf"
   untracked.write_text("café 🚀")
+  unsorted_ns_disk = fake_root / "local_only.conf"
+  unsorted_ns_disk.write_text("disk-local-only")
+  unsorted_ns_repo = layout.root / "unsorted" / unsorted_ns_disk.relative_to("/").with_name("ns.local_only.conf")
+  unsorted_ns_repo.parent.mkdir(parents=True)
+  unsorted_ns_repo.write_text("repo-local-only")
   ignored = fake_root / "skip.ignored"
   ignored.write_text("ignored")
   untracked_link = fake_root / "stray_link"
@@ -187,13 +190,16 @@ def test_save_captures_drift_packages_units_updated_files_and_untracked(
   assert set(reloaded.system_units) == {"sshd.service", "bluetooth.service"}
   assert reloaded.user_units == ["pipewire.service"]
 
-  # Updated out-of-sync file, untouched ns. file
+  # Updated out-of-sync file, untouched ns. file (neither updated in files/ nor copied to unsorted/)
   assert repo_app.read_text() == "updated-on-disk"
   assert repo_ns.read_text() == "original-in-repo"
+  assert not (layout.root / "unsorted" / ns_disk.relative_to("/")).exists()
 
-  # Untracked file saved to unsorted/, symlink and ignored skipped
+  # Untracked file saved to unsorted/; unsorted/ ns. counterpart, symlink, and ignored skipped
   saved_untracked = layout.root / "unsorted" / untracked.relative_to("/")
   assert saved_untracked.read_text() == "café 🚀"
+  assert unsorted_ns_repo.read_text() == "repo-local-only"
+  assert not (layout.root / "unsorted" / unsorted_ns_disk.relative_to("/")).exists()
   assert not (layout.root / "unsorted" / ignored.relative_to("/")).exists()
   assert not (layout.root / "unsorted" / untracked_link.relative_to("/")).exists()
 

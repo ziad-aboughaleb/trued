@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import filecmp
+import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,8 +19,24 @@ def _collect_repo_managed(layout: paths.RepoLayout) -> dict[Path, tuple[Path, pa
   managed: dict[Path, tuple[Path, paths.PathMeta]] = {}
   for repo_path in paths.fast_scan(layout.files_dir):
     sys_path, meta = layout.repo_to_system(repo_path)
+    if sys_path in managed and managed[sys_path][1].no_sync and not meta.no_sync:
+      continue
     managed[sys_path] = (repo_path, meta)
   return managed
+
+
+def _collect_unsorted_nosync(layout: paths.RepoLayout) -> set[str]:
+  """Return system paths whose counterpart in repo/unsorted/ has an `ns.` prefix."""
+  unsorted_dir = layout.root / "unsorted"
+  if not unsorted_dir.is_dir():
+    return set()
+  skipped: set[str] = set()
+  for entry in paths.fast_scan(unsorted_dir):
+    rel = entry.relative_to(unsorted_dir)
+    sys_path, meta = layout.repo_to_system(Path("files") / rel)
+    if meta.no_sync:
+      skipped.add(str(sys_path))
+  return skipped
 
 
 def _files_differ(sys_path: Path, repo_path: Path) -> bool:
@@ -34,7 +51,7 @@ def _files_differ(sys_path: Path, repo_path: Path) -> bool:
 def _format_list(name: str, items: list[str]) -> str:
   if not items:
     return f"{name}: list[str] = []\n"
-  body = ",\n".join(f'  "{item}"' for item in items)
+  body = ",\n".join(f"  {json.dumps(item, ensure_ascii=False)}" for item in items)
   return f"{name}: list[str] = [\n{body},\n]\n"
 
 
@@ -86,7 +103,12 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
     fut_user_units = pool.submit(units.list_enabled, layout.user or None)
 
     repo_managed = fut_repo.result()
-    ignore_exact = fut_pacman.result() | {str(p) for p in repo_managed}
+    ignore_exact = (
+      fut_pacman.result()
+      | {str(p) for p in repo_managed}
+      | _collect_unsorted_nosync(layout)
+      | {str(layout.home_path), str(layout.root)}
+    )
     drift_pkgs = sorted(fut_pkgs.result() - set(loaded.packages))
     drift_sys_units = sorted(fut_sys_units.result() - set(loaded.system_units))
     drift_user_units = sorted(fut_user_units.result() - set(loaded.user_units))
@@ -130,6 +152,8 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
     if entry.is_symlink():
       continue
     repo_dest = layout.system_to_repo(entry)
+    if not repo_dest.is_relative_to(layout.files_dir):
+      continue
     rel = repo_dest.relative_to(layout.files_dir)
     dest = unsorted_dir / rel
 

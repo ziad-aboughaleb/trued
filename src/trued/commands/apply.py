@@ -22,11 +22,13 @@ def _user_ids(user: str) -> tuple[int, int]:
 
 
 def _differs(target: Path, repo_path: Path) -> bool:
-  """Return True if target is missing, a symlink, or differs in content from repo_path."""
-  if not target.exists() or target.is_symlink():
+  """Return True if target is missing, a symlink mismatch, or differs in content."""
+  if not (target.exists() or target.is_symlink()):
     return True
-  if repo_path.is_symlink():
-    return True
+  if target.is_symlink() or repo_path.is_symlink():
+    if target.is_symlink() != repo_path.is_symlink():
+      return True
+    return target.readlink() != repo_path.readlink()
   return not filecmp.cmp(target, repo_path, shallow=False)
 
 

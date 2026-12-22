@@ -24,7 +24,9 @@ CONTRACT = SimpleNamespace(
 )
 
 
-def _setup_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_paths_mod.RepoLayout, _sys_mod.SystemFacts]:
+def _setup_layout(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[_paths_mod.RepoLayout, _sys_mod.SystemFacts]:
   repo = tmp_path / "repo"
   for d in ("files", "home", "modules"):
     (repo / d).mkdir(parents=True)

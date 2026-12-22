@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from trued.common.errors import CommandError
 
 CHROOT_DIR = Path("/var/lib/archbuild/trued-chroot")
 AUR_URL = "https://aur.archlinux.org/{pkg}.git"
+_AUR_PKG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9@._+-]*$")
 
 
 def _run_lines(cmd: list[str]) -> set[str]:
@@ -127,6 +129,10 @@ def install(
     else:
       ui.step("install", f"pacman ({len(missing_native)} package(s))")
       runner.run(cmd, check=True)
+
+  for pkg in missing_aur:
+    if not _AUR_PKG_RE.fullmatch(pkg) or ".." in pkg:
+      raise CommandError(f"Invalid AUR package name: {pkg!r}")
 
   if missing_aur:
     _ensure_chroot(chroot_dir, dry_run=dry_run)

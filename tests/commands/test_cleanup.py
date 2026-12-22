@@ -215,9 +215,7 @@ def test_cleanup_cmd_reads_state_and_reports_warnings(
   layout = _make_layout(tmp_path, monkeypatch)
   protected = tmp_path / "protected_drift.txt"
   protected.write_text("x")
-  state_file.write_text(
-    json.dumps({"repo_path": str(layout.root), "files": [], "home": [], "drift": [str(protected)]})
-  )
+  state_file.write_text(json.dumps({"repo_path": str(layout.root), "files": [], "home": [], "drift": [str(protected)]}))
 
   res = CliRunner().invoke(CONTRACT.cleanup_cmd, ["--dry-run"], obj={"layout": layout})
   assert res.exit_code == 0

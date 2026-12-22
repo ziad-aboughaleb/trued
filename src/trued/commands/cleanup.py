@@ -92,20 +92,20 @@ def cleanup_filesystem(
       continue
     _remove_entry(drift_path, removed_drifts, errors, dry_run=dry_run)
 
-    # 2. Scan filesystem for undeclared files and broken symlinks (read-only)
-    if scan:
-      for entry in paths.fast_scan(
-        root,
-        ignore_exact=ignore_exact,
-        ignore_patterns=ignore_patterns,
-      ):
-        if entry.is_symlink():
-          if _is_broken_symlink(entry):
-            ui.step("broken", str(entry), dry_run=True)
-            removed_symlinks.append(entry)
-          continue
-        ui.step("undeclared", str(entry), dry_run=True)
-        removed_files.append(entry)
+  # 2. Scan filesystem for undeclared files and broken symlinks (read-only)
+  if scan:
+    for entry in paths.fast_scan(
+      root,
+      ignore_exact=ignore_exact,
+      ignore_patterns=ignore_patterns,
+    ):
+      if entry.is_symlink():
+        if _is_broken_symlink(entry):
+          ui.step("broken", str(entry), dry_run=True)
+          removed_symlinks.append(entry)
+        continue
+      ui.step("undeclared", str(entry), dry_run=True)
+      removed_files.append(entry)
 
   return CleanupReport(
     removed_files=tuple(removed_files),

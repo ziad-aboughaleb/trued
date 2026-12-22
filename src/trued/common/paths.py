@@ -13,7 +13,8 @@ from typing import Self
 
 from trued.common.errors import RepoError
 
-_PREFIX_RE = re.compile(r"^(?P<prefixes>(?:(?:ns|[0-7]{3,4})\.)+)(?P<name>.+)$")
+_PREFIX_RE = re.compile(r"^(?P<prefixes>(?:(?:ns|[0-7]{3,4})\.)*)(?P<sep>--\.)?(?P<name>.+)$")
+_LITERAL_SEP = "--."
 DEFAULT_FILE_MODE = 0o644
 DEFAULT_DIR_MODE = 0o755
 
@@ -31,14 +32,27 @@ def _parse_name(filename: str) -> tuple[str, PathMeta]:
   if not (match := _PREFIX_RE.match(filename)):
     return filename, PathMeta()
 
+  prefixes = match.group("prefixes")
+  sep = match.group("sep")
+  if not prefixes and not sep:
+    return filename, PathMeta()
+
   mode: int | None = None
   no_sync = False
-  for token in match.group("prefixes").rstrip(".").split("."):
-    if token == "ns":
-      no_sync = True
-    else:
-      mode = int(token, 8)
+  if prefixes:
+    for token in prefixes.rstrip(".").split("."):
+      if token == "ns":
+        no_sync = True
+      else:
+        mode = int(token, 8)
   return match.group("name"), PathMeta(mode=mode, no_sync=no_sync)
+
+
+def _needs_literal_sep(name: str) -> bool:
+  if name.startswith(_LITERAL_SEP):
+    return True
+  match = _PREFIX_RE.match(name)
+  return bool(match and match.group("prefixes"))
 
 
 def _format_mode_prefix(system_path: Path) -> str:
@@ -127,12 +141,13 @@ class RepoLayout:
 
   def system_to_repo(self, system_path: Path) -> Path:
     """Map an absolute system or home path to its mirror inside the repo."""
-    if not system_path.is_absolute() or ".." in system_path.parts:
+    if not system_path.is_relative_to("/") or ".." in system_path.parts:
       raise RepoError(f"Invalid system path: {system_path}")
     if system_path in (Path("/"), self.home_path):
       raise RepoError(f"Cannot map bare root or home directory: {system_path}")
 
-    repo_name = f"{_format_mode_prefix(system_path)}{system_path.name}"
+    sep = _LITERAL_SEP if _needs_literal_sep(system_path.name) else ""
+    repo_name = f"{_format_mode_prefix(system_path)}{sep}{system_path.name}"
     if system_path.is_relative_to(self.home_path):
       return self.home_dir / system_path.relative_to(self.home_path).with_name(repo_name)
     return self.files_dir / system_path.relative_to("/").with_name(repo_name)
@@ -158,7 +173,7 @@ def fast_scan(
             yield Path(p)
           elif entry.is_dir(follow_symlinks=False):
             yield from _scan(p)
-    except (PermissionError, FileNotFoundError):
+    except (PermissionError, FileNotFoundError, NotADirectoryError):
       pass
 
   yield from _scan(os.fspath(root))
