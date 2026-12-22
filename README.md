@@ -4,19 +4,13 @@ Minimal, strict, drift-aware declarative system and dotfile manager for Arch Lin
 
 ## Installation
 
-### AUR / Arch Linux (`PKGBUILD`)
+### Arch Linux (`PKGBUILD`)
 
-Using an AUR helper:
-
-```bash
-yay -S trued
-# or
-paru -S trued
-```
-
-Or build and install directly from the repository `PKGBUILD`:
+Build and install directly from the repository:
 
 ```bash
+git clone [https://github.com/ziad-aboughaleb/trued.git](https://github.com/ziad-aboughaleb/trued.git)
+cd trued
 makepkg -si
 ```
 
@@ -30,6 +24,14 @@ makepkg -si
 
 - `devtools` (clean chroot builds via `mkarchroot`, `arch-nspawn`, `makechrootpkg`)
 - `git` (cloning AUR repositories)
+
+### `uv tool`
+
+Install directly from GitHub:
+
+```bash
+uv tool install git+[https://github.com/ziad-aboughaleb/trued.git](https://github.com/ziad-aboughaleb/trued.git)
+```
 
 ### Local Development (`uv`)
 
