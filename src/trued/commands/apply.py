@@ -124,16 +124,37 @@ def _symlink_home_file(
 
 @click.command("apply")
 @click.option("--dry-run", is_flag=True, help="Show what would be applied without modifying the system.")
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
 @click.pass_context
-def apply_cmd(ctx: click.Context, dry_run: bool) -> None:
-  """Apply all modules, sync system/home files, enable units, and run hooks."""
+def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
+  """Strictly apply all modules, sync system/home files, sync units, and clean drift."""
   layout: paths.RepoLayout = ctx.obj["layout"]
   facts = system.detect_facts()
   loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
   changed = hooks.detect_changed(layout)
 
-  # 1. Install packages
+  # Compute package and unit deltas up front
+  missing_native, missing_aur = packages.list_missing(loaded.packages)
+  extra_pkgs = packages.list_extra(loaded.packages)
+
+  sys_enable, sys_disable = units.diff(loaded.system_units)
+  usr_enable, usr_disable = units.diff(loaded.user_units, user=layout.user or None)
+
+  # Single confirmation gate before mutating anything
+  if not dry_run and not yes:
+    if missing_native or missing_aur or extra_pkgs or sys_enable or sys_disable or usr_enable or usr_disable:
+      ui.info(f"Packages — install: {len(missing_native) + len(missing_aur)}, remove: {len(extra_pkgs)}")
+      if extra_pkgs:
+        ui.info(f"  remove: {', '.join(extra_pkgs)}")
+      ui.info(f"Units    — enable: {len(sys_enable) + len(usr_enable)}, disable: {len(sys_disable) + len(usr_disable)}")
+      if not ui.confirm("Proceed with strict apply (including package/unit changes and cleanup)?", default=False):
+        ui.info("Aborted.")
+        return
+
+  # 1. Sync packages (install missing, remove undeclared explicit)
   packages.install(loaded.packages, user=layout.user or None, dry_run=dry_run)
+  if extra_pkgs:
+    packages.remove(extra_pkgs, dry_run=dry_run)
 
   # 2. Copy system files (repo/files/ -> /, owned by root:root)
   errors: list[tuple[Path, str]] = []
@@ -168,9 +189,11 @@ def apply_cmd(ctx: click.Context, dry_run: bool) -> None:
     except OSError as exc:
       errors.append((target, str(exc)))
 
-  # 4. Enable systemd units
+  # 4. Sync systemd units (enable declared, disable undeclared)
   units.enable(loaded.system_units, dry_run=dry_run)
+  units.disable(sys_disable, dry_run=dry_run)
   units.enable(loaded.user_units, user=layout.user or None, dry_run=dry_run)
+  units.disable(usr_disable, user=layout.user or None, dry_run=dry_run)
 
   # 5. Run change hooks and post hooks
   hooks.run_change_hooks(loaded.change_hooks, changed, dry_run=dry_run)

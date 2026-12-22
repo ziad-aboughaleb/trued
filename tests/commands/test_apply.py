@@ -177,7 +177,7 @@ POST_HOOKS = ["echo done"]
 """
   )
 
-  res = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
+  res = CliRunner().invoke(CONTRACT.apply_cmd, ["-y"], obj={"layout": layout})
   assert res.exit_code == 0
 
   assert real_secret_target.read_text() == "top-secret"
@@ -242,6 +242,51 @@ def test_apply_continues_when_one_file_raises_os_error(
   repo_ok.parent.mkdir(parents=True)
   repo_ok.write_text("fine")
 
-  res = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
+  res = CliRunner().invoke(CONTRACT.apply_cmd, ["-y"], obj={"layout": layout})
   assert res.exit_code == 0
   assert ok_file.read_text() == "fine"
+
+
+def test_apply_prompts_and_aborts_without_yes_flag(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  cmds: list[list[str]] = []
+  layout, _, _ = _setup_apply_boundaries(tmp_path, monkeypatch, recorded_cmds=cmds)
+  (layout.modules_dir / "00-main.py").write_text('PACKAGES = ["already-pkg", "ripgrep"]\n')
+
+  # Non-interactive stdin -> ui.confirm returns False -> aborts before mutating
+  res = CliRunner().invoke(CONTRACT.apply_cmd, [], obj={"layout": layout})
+  assert res.exit_code == 0
+  assert "Aborted." in res.output
+  assert not any(c[:2] == ["pacman", "-S"] for c in cmds)
+
+
+def test_apply_removes_undeclared_packages_and_disables_undeclared_units_with_yes(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  cmds: list[list[str]] = []
+  layout, _, _ = _setup_apply_boundaries(tmp_path, monkeypatch, recorded_cmds=cmds)
+
+  orig_run = subprocess.run
+
+  def fake_run_with_extra_unit(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    cmds.append(cmd)
+    if cmd[:2] == ["pacman", "-Qqen"]:
+      return subprocess.CompletedProcess(cmd, 0, stdout="keep-pkg\nextra-pkg\n", stderr="")
+    if cmd[:2] == ["pacman", "-Qqem"]:
+      return subprocess.CompletedProcess(cmd, 0, stdout="extra-aur\n", stderr="")
+    if "list-unit-files" in cmd and "--user" not in cmd:
+      return subprocess.CompletedProcess(cmd, 0, stdout="extra.service enabled\n", stderr="")
+    if "list-unit-files" in cmd and "--user" in cmd:
+      return subprocess.CompletedProcess(cmd, 0, stdout="extra-user.service enabled\n", stderr="")
+    return orig_run(cmd, **_kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fake_run_with_extra_unit)
+  (layout.modules_dir / "00-main.py").write_text('PACKAGES = ["keep-pkg"]\nSYSTEM_UNITS = []\nUSER_UNITS = []\n')
+
+  res = CliRunner().invoke(CONTRACT.apply_cmd, ["-y"], obj={"layout": layout})
+  assert res.exit_code == 0
+  assert ["pacman", "-Rns", "--noconfirm", "extra-aur", "extra-pkg"] in cmds
+  assert ["systemctl", "disable", "extra.service"] in cmds

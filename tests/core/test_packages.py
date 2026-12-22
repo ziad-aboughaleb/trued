@@ -19,7 +19,9 @@ CONTRACT = SimpleNamespace(
   split_packages=_mod.split_packages,
   list_installed=_mod.list_installed,
   list_missing=_mod.list_missing,
+  list_extra=_mod.list_extra,
   install=_mod.install,
+  remove=_mod.remove,
   CommandError=_err_mod.CommandError,
 )
 
@@ -213,3 +215,30 @@ def test_install_rejects_malformed_aur_package_names(
 def test_install_wrong_types_raise(bad_val: object) -> None:
   with pytest.raises(TypeError):
     CONTRACT.install(bad_val)  # type: ignore[arg-type]
+
+
+def test_list_extra_computes_undeclared_without_aur_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+  _mock_pacman_query(monkeypatch, native_out="git\nhtop\n", aur_out="yay\nparu\n")
+  declared = ["git", "aur:yay"]
+  snapshot = list(declared)
+  extra = CONTRACT.list_extra(declared)
+  assert declared == snapshot
+  assert extra == ["htop", "paru"]
+
+
+def test_remove_empty_or_dry_run_skips_pacman(monkeypatch: pytest.MonkeyPatch) -> None:
+  calls: list[list[str]] = []
+  _mock_pacman_query(monkeypatch, calls=calls)
+
+  CONTRACT.remove([], dry_run=False)
+  CONTRACT.remove(["   ", ""], dry_run=False)
+  CONTRACT.remove(["htop", "aur:paru"], dry_run=True)
+  assert calls == []
+
+
+def test_remove_strips_aur_prefix_dedupes_and_runs_pacman_rns(monkeypatch: pytest.MonkeyPatch) -> None:
+  calls: list[list[str]] = []
+  _mock_pacman_query(monkeypatch, calls=calls)
+
+  CONTRACT.remove(["aur:paru", "htop", "paru"], dry_run=False)
+  assert calls == [["pacman", "-Rns", "--noconfirm", "htop", "paru"]]

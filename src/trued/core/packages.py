@@ -138,3 +138,27 @@ def install(
     _ensure_chroot(chroot_dir, dry_run=dry_run)
     for pkg in missing_aur:
       _build_and_install_aur(pkg, chroot_dir, user=user, dry_run=dry_run)
+
+
+def list_extra(declared: list[str] | set[str]) -> list[str]:
+  """Return sorted package names (without `aur:` prefix) installed explicitly but not declared."""
+  extra = list_installed() - set(declared)
+  return sorted(pkg.removeprefix("aur:") for pkg in extra)
+
+
+def remove(
+  packages: list[str] | set[str],
+  *,
+  dry_run: bool = False,
+) -> None:
+  """Remove undeclared explicitly installed packages via pacman -Rns."""
+  targets = sorted({pkg.removeprefix("aur:") for pkg in packages if pkg.strip()})
+  if not targets:
+    return
+
+  cmd = ["pacman", "-Rns", "--noconfirm", *targets]
+  if dry_run:
+    ui.step("remove", f"pacman ({len(targets)}): {' '.join(targets)}", dry_run=True)
+  else:
+    ui.step("remove", f"pacman ({len(targets)} package(s))")
+    runner.run(cmd, check=True)
