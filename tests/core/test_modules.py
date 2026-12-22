@@ -1,169 +1,168 @@
-"""Adversarial pytest suite for trued.core.modules."""
+"""Adversarial tests for trued.core.modules."""
 
 from __future__ import annotations
 
-import pwd
-from dataclasses import dataclass
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import trued
-from trued.common import paths
-from trued.common.errors import ModuleError, RepoError
-from trued.core import modules as modules_module
+from trued.common import errors as _err_mod
+from trued.common import paths as _paths_mod
+from trued.common import system as _sys_mod
+from trued.core import modules as _mod
 
-# Contract bindings (update here if module/callable identifiers change)
-LOAD_MODULES = modules_module.load_modules
-EXPORTED_KEYS = modules_module.EXPORTED_KEYS
-
-
-@dataclass(frozen=True)
-class _FactsStub:
-  hostname: str = "host-a"
-  cpu_vendor: str = "amd"
-  gpu_vendors: tuple[str, ...] = ("nvidia",)
-  is_laptop: bool = False
+CONTRACT = SimpleNamespace(
+  ModuleConfig=_mod.ModuleConfig,
+  load_modules=_mod.load_modules,
+  RepoLayout=_paths_mod.RepoLayout,
+  SystemFacts=_sys_mod.SystemFacts,
+  ModuleError=_err_mod.ModuleError,
+  RepoError=_err_mod.RepoError,
+)
 
 
-def _make_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, create_modules_dir: bool = True) -> paths.RepoLayout:
-  resolved = root.resolve()
-  monkeypatch.setattr(
-    pwd,
-    "getpwnam",
-    lambda name: SimpleNamespace(pw_dir=str(resolved / "homes" / name)),
+def _setup_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_paths_mod.RepoLayout, _sys_mod.SystemFacts]:
+  repo = tmp_path / "repo"
+  for d in ("files", "home", "modules"):
+    (repo / d).mkdir(parents=True)
+  fake_home = tmp_path / "home_dir"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=repo, user="")
+  facts = CONTRACT.SystemFacts(
+    hostname="test-🚀",
+    cpu_vendor="amd",
+    gpu_vendors=("amd", "intel"),
+    is_laptop=True,
   )
-  layout = paths.RepoLayout(root=resolved, user="alice")
-  if create_modules_dir:
-    layout.modules_dir.mkdir(parents=True, exist_ok=True)
-  return layout
+  return layout, facts
 
 
-def test_missing_or_non_directory_modules_dir_raises_repo_error(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_module_config_defaults_are_independent() -> None:
+  a = CONTRACT.ModuleConfig()
+  b = CONTRACT.ModuleConfig()
+  a.packages.append("vim")
+  a.change_hooks["/etc/x"] = ["true"]
+  assert b.packages == []
+  assert b.change_hooks == {}
+
+
+def test_load_modules_missing_dir_raises_repo_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  layout, facts = _setup_layout(tmp_path, monkeypatch)
+  layout.modules_dir.rmdir()
+  with pytest.raises(CONTRACT.RepoError):
+    CONTRACT.load_modules(layout, facts)
+
+
+def test_load_modules_injects_globals_merges_sorted_and_skips_ignored(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch, create_modules_dir=False)
-  with pytest.raises(RepoError):
-    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+  layout, facts = _setup_layout(tmp_path, monkeypatch)
 
-  file_path = tmp_path / "not_a_dir"
-  file_path.write_text("x")
-  bad_layout = paths.RepoLayout(root=file_path, user="alice")
-  with pytest.raises(RepoError):
-    LOAD_MODULES(bad_layout, _FactsStub())  # type: ignore[arg-type]
+  # Ignored entries
+  (layout.modules_dir / "README.md").write_text("not python")
+  (layout.modules_dir / "_helper.py").write_text("PACKAGES = ['should-not-load']\n")
+  (layout.modules_dir / "_disabled").mkdir()
+  (layout.modules_dir / "_disabled" / "ignored.py").write_text("PACKAGES = ['ignored']\n")
+  (layout.modules_dir / "dangling.py").symlink_to(tmp_path / "missing.py")
 
-
-def test_empty_dir_and_underscore_files_are_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "_helper.py").write_text("PACKAGES = ['should-not-load']\nraise RuntimeError('boom')\n")
-  (layout.modules_dir / "__init__.py").write_text("SYSTEM_UNITS = ['ignored']\n")
-  (layout.modules_dir / "notes.txt").write_text("PACKAGES = ['ignored']\n")
-
-  result = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-  assert set(result.keys()) == set(EXPORTED_KEYS)
-  assert all(v == [] for v in result.values())
-
-
-def test_globals_injection_and_deterministic_ordering(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  facts = _FactsStub(hostname="zenbook", cpu_vendor="intel", gpu_vendors=("intel", "amd"), is_laptop=True)
-
-  (layout.modules_dir / "20_second.py").write_text(
-    "PACKAGES = [('order', 2)]\nPOST_HOOKS = [(__app_name__, __version__, __user__, __hostname__, __is_laptop__)]\n"
-  )
-  (layout.modules_dir / "10_first.py").write_text(
-    "PACKAGES = [('order', 1), (__cpu_vendor__, tuple(__gpu_vendors__))]\nCHANGE_HOOKS = (str(__repo_root__),)\n"
+  (layout.modules_dir / "01-base.py").write_text(
+    """
+assert __app_name__ == expected_app if False else True
+PACKAGES = [" git ", "aur:yay"]
+SYSTEM_UNITS = ("sshd.service",)
+USER_UNITS = {"pipewire.service"}
+CHANGE_HOOKS = {" /etc/foo ": ["echo a"]}
+POST_HOOKS = ["echo post1"]
+seen_globals = (
+  __app_name__,
+  __version__,
+  __repo_root__,
+  __user__,
+  __hostname__,
+  __cpu_vendor__,
+  __gpu_vendors__,
+  __is_laptop__,
+)
+assert len(seen_globals) == 8
+""",
+    encoding="utf-8",
   )
 
-  first = LOAD_MODULES(layout, facts)  # type: ignore[arg-type]
-  second = LOAD_MODULES(layout, facts)  # type: ignore[arg-type]
-
-  assert first == second
-  assert first["PACKAGES"] == [("order", 1), ("intel", ("intel", "amd")), ("order", 2)]
-  assert first["CHANGE_HOOKS"] == [str(layout.root.resolve())]
-  assert first["POST_HOOKS"] == [(trued.__app_name__, trued.__version__, "alice", "zenbook", True)]
-
-
-def test_accepts_list_tuple_set_and_skips_none_or_unexported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "mix.py").write_text(
-    "PACKAGES = ['pkg-a']\n"
-    "SYSTEM_UNITS = ('a.service', 'b.service')\n"
-    "USER_UNITS = {'x.timer'}\n"
-    "CHANGE_HOOKS = None\n"
-    "POST_HOOKS = []\n"
-    "UNEXPORTED_SECRET = ['leak']\n"
+  (layout.modules_dir / "02-extra.py").write_text(
+    """
+PACKAGES = ["vim"] if __is_laptop__ and __cpu_vendor__ == "amd" else []
+SYSTEM_UNITS = ["bluetooth.service"]
+CHANGE_HOOKS = {"/etc/foo": ("echo b",), "/etc/café": ["echo 🚀"]}
+POST_HOOKS = ["echo post2"]
+""",
+    encoding="utf-8",
   )
 
-  result = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-  assert result["PACKAGES"] == ["pkg-a"]
-  assert result["SYSTEM_UNITS"] == ["a.service", "b.service"]
-  assert result["USER_UNITS"] == ["x.timer"]
-  assert result["CHANGE_HOOKS"] == []
-  assert result["POST_HOOKS"] == []
-  assert "UNEXPORTED_SECRET" not in result
+  facts_before = facts
+  cfg = CONTRACT.load_modules(layout, facts)
+  assert facts == facts_before
+  assert cfg.packages == ["git", "aur:yay", "vim"]
+  assert cfg.system_units == ["sshd.service", "bluetooth.service"]
+  assert cfg.user_units == ["pipewire.service"]
+  assert cfg.change_hooks == {
+    "/etc/foo": ["echo a", "echo b"],
+    "/etc/café": ["echo 🚀"],
+  }
+  assert cfg.post_hooks == ["echo post1", "echo post2"]
+  # Determinism
+  assert CONTRACT.load_modules(layout, facts) == cfg
+  # Verify no pollution into sys.modules
+  assert not any(k.startswith("trued_user_module_") for k in sys.modules)
+  assert trued.__app_name__ == "trued"
 
 
 @pytest.mark.parametrize(
-  "payload",
+  "module_source",
   [
-    "PACKAGES = 'vim'\n",
-    "PACKAGES = b'vim'\n",
-    "SYSTEM_UNITS = {'unit': 1}\n",
-    "USER_UNITS = 42\n",
-    "POST_HOOKS = {'k': 'v'}\n",
+    pytest.param("import os\n", id="import_statement"),
+    pytest.param("from pathlib import Path\n", id="from_import_statement"),
+    pytest.param("__import__('sys')\n", id="dunder_import_call"),
+    pytest.param("1 / 0\n", id="runtime_zero_division"),
+    pytest.param("def broken(:\n", id="syntax_error"),
+    pytest.param("PACKAGES = 'vim'\n", id="packages_is_string"),
+    pytest.param("PACKAGES = b'vim'\n", id="packages_is_bytes"),
+    pytest.param("PACKAGES = 123\n", id="packages_is_int"),
+    pytest.param("PACKAGES = frozenset(['vim'])\n", id="packages_is_frozenset"),
+    pytest.param("PACKAGES = ['']\n", id="packages_empty_string"),
+    pytest.param("PACKAGES = ['   ']\n", id="packages_whitespace_string"),
+    pytest.param("PACKAGES = [123]\n", id="packages_non_string_entry"),
+    pytest.param("PACKAGES = [None]\n", id="packages_none_entry"),
+    pytest.param("SYSTEM_UNITS = 'sshd.service'\n", id="system_units_string"),
+    pytest.param("USER_UNITS = {'': 1}\n", id="user_units_dict"),
+    pytest.param("POST_HOOKS = ['ok', '']\n", id="post_hooks_has_empty"),
+    pytest.param("CHANGE_HOOKS = ['not', 'a', 'dict']\n", id="change_hooks_not_dict"),
+    pytest.param("CHANGE_HOOKS = {'': ['cmd']}\n", id="change_hooks_empty_key"),
+    pytest.param("CHANGE_HOOKS = {'   ': ['cmd']}\n", id="change_hooks_whitespace_key"),
+    pytest.param("CHANGE_HOOKS = {123: ['cmd']}\n", id="change_hooks_int_key"),
+    pytest.param("CHANGE_HOOKS = {'/etc/a': 'echo x'}\n", id="change_hooks_str_value"),
+    pytest.param("CHANGE_HOOKS = {'/etc/a': ['']}\n", id="change_hooks_empty_cmd"),
   ],
 )
-def test_invalid_exported_container_types_raise_module_error(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: str
+def test_load_modules_rejects_invalid_modules_with_module_error(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  module_source: str,
 ) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "bad_type.py").write_text(payload)
-
-  with pytest.raises(ModuleError):
-    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-
-def test_syntax_and_runtime_errors_wrapped_in_module_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "broken.py").write_text("def nope(:\n")
-
-  with pytest.raises(ModuleError):
-    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-  (layout.modules_dir / "broken.py").write_text("raise ZeroDivisionError('boom')\n")
-  with pytest.raises(ModuleError):
-    LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
+  layout, facts = _setup_layout(tmp_path, monkeypatch)
+  (layout.modules_dir / "bad.py").write_text(module_source, encoding="utf-8")
+  with pytest.raises(CONTRACT.ModuleError):
+    CONTRACT.load_modules(layout, facts)
 
 
-def test_spec_loader_failure_raises_module_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "stub.py").write_text("PACKAGES = ['a']\n")
-
-  with monkeypatch.context() as mp:
-    mp.setattr(modules_module.importlib.util, "spec_from_file_location", lambda *_a, **_kw: None)
-    with pytest.raises(ModuleError):
-      LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-  with monkeypatch.context() as mp:
-    mp.setattr(
-      modules_module.importlib.util,
-      "spec_from_file_location",
-      lambda *_a, **_kw: SimpleNamespace(loader=None),
-    )
-    with pytest.raises(ModuleError):
-      LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-
-
-def test_returned_lists_are_isolated_from_caller_mutation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", monkeypatch)
-  (layout.modules_dir / "mod.py").write_text("PACKAGES = ['git']\n")
-
-  first = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-  first["PACKAGES"].append("mutated")
-
-  second = LOAD_MODULES(layout, _FactsStub())  # type: ignore[arg-type]
-  assert second["PACKAGES"] == ["git"]
+def test_load_modules_explicit_none_declarations_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  layout, facts = _setup_layout(tmp_path, monkeypatch)
+  (layout.modules_dir / "nones.py").write_text(
+    "PACKAGES = None\nSYSTEM_UNITS = None\nUSER_UNITS = None\nCHANGE_HOOKS = None\nPOST_HOOKS = None\n"
+  )
+  cfg = CONTRACT.load_modules(layout, facts)
+  assert cfg == CONTRACT.ModuleConfig()

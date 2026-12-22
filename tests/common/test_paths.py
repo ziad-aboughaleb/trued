@@ -1,283 +1,298 @@
-"""Adversarial pytest suite for trued.common.paths."""
+"""Adversarial tests for trued.common.paths."""
 
 from __future__ import annotations
 
-import os
 import pwd
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from trued.common import paths as paths_module
-from trued.common.errors import RepoError
+from trued.common import errors as _err_mod
+from trued.common import paths as _mod
 
-# Single contract binding (update here if module/class identifiers change)
-LAYOUT_CLS = paths_module.RepoLayout
-META_CLS = paths_module.PathMeta
-
-
-def _stub_passwd(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, str]) -> None:
-  def _getpwnam(username: str) -> SimpleNamespace:
-    if username not in mapping:
-      raise KeyError(username)
-    return SimpleNamespace(pw_dir=mapping[username])
-
-  monkeypatch.setattr(pwd, "getpwnam", _getpwnam)
+CONTRACT = SimpleNamespace(
+  DEFAULT_FILE_MODE=_mod.DEFAULT_FILE_MODE,
+  DEFAULT_DIR_MODE=_mod.DEFAULT_DIR_MODE,
+  PathMeta=_mod.PathMeta,
+  RepoLayout=_mod.RepoLayout,
+  fast_scan=_mod.fast_scan,
+  RepoError=_err_mod.RepoError,
+)
 
 
-def test_layout_resolution_and_user_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home_alice = tmp_path / "homes" / "alice"
-  home_alice.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home_alice)})
+def _make_valid_repo(root: Path) -> Path:
+  (root / "files").mkdir(parents=True, exist_ok=True)
+  (root / "home").mkdir(parents=True, exist_ok=True)
+  (root / "modules").mkdir(parents=True, exist_ok=True)
+  return root
 
-  repo = tmp_path / "repo"
-  layout = LAYOUT_CLS(root=repo, user="alice")
 
-  assert layout.root == repo.resolve()
-  assert layout.user == "alice"
-  assert layout.home_path == home_alice
+def test_path_meta_defaults_and_immutability() -> None:
+  meta = CONTRACT.PathMeta()
+  assert meta.mode is None
+  assert meta.no_sync is False
+  with pytest.raises(AttributeError):
+    meta.mode = 0o600  # type: ignore[misc]
+
+
+def test_repo_layout_resolves_root_and_home_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  fake_home = tmp_path / "fake_home"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  monkeypatch.delenv("SUDO_USER", raising=False)
+  monkeypatch.delenv("USER", raising=False)
+
+  rel_root = tmp_path / "sub" / ".." / "repo"
+  layout = CONTRACT.RepoLayout(root=rel_root)
+  assert layout.root == (tmp_path / "repo").resolve()
+  assert layout.home_path == fake_home
   assert layout.files_dir == layout.root / "files"
   assert layout.home_dir == layout.root / "home"
   assert layout.modules_dir == layout.root / "modules"
-  assert layout.required_paths == (layout.files_dir, layout.home_dir, layout.modules_dir)
-  assert layout.is_valid() is False
-  assert set(layout.missing()) == set(layout.required_paths)
 
-  with pytest.raises(RepoError):
+
+def test_repo_layout_unknown_user_raises_repo_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  def fake_getpwnam(name: str) -> object:
+    raise KeyError(name)
+
+  monkeypatch.setattr(pwd, "getpwnam", fake_getpwnam)
+  with pytest.raises(CONTRACT.RepoError):
+    CONTRACT.RepoLayout(root=tmp_path, user="ghost_user_xyz")
+
+
+def test_repo_layout_missing_and_validate(tmp_path: Path) -> None:
+  layout = CONTRACT.RepoLayout(root=tmp_path, user="")
+  assert set(layout.missing()) == {layout.files_dir, layout.home_dir, layout.modules_dir}
+  with pytest.raises(CONTRACT.RepoError):
     layout.validate_repo()
 
-
-def test_layout_immutability_and_default_user_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home_sudo = tmp_path / "homes" / "sudoer"
-  home_user = tmp_path / "homes" / "regular"
-  home_sudo.mkdir(parents=True)
-  home_user.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"sudoer": str(home_sudo), "regular": str(home_user)})
-
-  monkeypatch.setenv("SUDO_USER", "sudoer")
-  monkeypatch.setenv("USER", "regular")
-  layout = LAYOUT_CLS(root=tmp_path / "r1")
-  assert layout.user == "sudoer"
-  assert layout.home_path == home_sudo
-
-  monkeypatch.delenv("SUDO_USER", raising=False)
-  layout_fallback = LAYOUT_CLS(root=tmp_path / "r2")
-  assert layout_fallback.user == "regular"
-  assert layout_fallback.home_path == home_user
-
-  monkeypatch.delenv("USER", raising=False)
-  monkeypatch.setattr(Path, "home", lambda: tmp_path / "fallback_home")
-  layout_empty = LAYOUT_CLS(root=tmp_path / "r3", user="")
-  assert layout_empty.home_path == tmp_path / "fallback_home"
-
-  with pytest.raises(AttributeError):
-    layout.root = tmp_path / "other"  # type: ignore[misc]
-
-
-def test_unknown_user_and_validation_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  _stub_passwd(monkeypatch, {})
-  with pytest.raises(RepoError):
-    LAYOUT_CLS(root=tmp_path / "repo", user="ghost")
-
-  home = tmp_path / "home"
-  home.mkdir()
-  _stub_passwd(monkeypatch, {"alice": str(home)})
-
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-  for p in layout.required_paths:
-    p.mkdir(parents=True)
-
+  _make_valid_repo(tmp_path)
   assert layout.missing() == []
-  assert layout.is_valid() is True
   assert layout.validate_repo() is layout
 
 
 @pytest.mark.parametrize(
-  ("repo_input", "expected_sys", "expected_meta"),
+  ("rel_path", "expected_subpath", "expected_mode", "expected_no_sync"),
   [
-    ("files/etc/nginx.conf", Path("/etc/nginx.conf"), META_CLS()),
-    ("files/boot/755.limine.conf", Path("/boot/limine.conf"), META_CLS(mode=0o755)),
-    ("files/etc/sudoers.d/440.wheel", Path("/etc/sudoers.d/wheel"), META_CLS(mode=0o440)),
-    ("files/etc/0640.secret.conf", Path("/etc/secret.conf"), META_CLS(mode=0o640)),
-    ("files/etc/ns.local.conf", Path("/etc/local.conf"), META_CLS(no_sync=True)),
-    ("files/etc/ns.0600.key", Path("/etc/key"), META_CLS(mode=0o600, no_sync=True)),
-    ("files/etc/0600.ns.key", Path("/etc/key"), META_CLS(mode=0o600, no_sync=True)),
-    ("home/.bashrc", None, META_CLS()),
-    ("home/.config/nvim/init.lua", None, META_CLS()),
-    ("home/ns..bashrc", None, META_CLS(no_sync=True)),
-    ("home/700.ns..ssh/config", None, META_CLS()),  # prefix only stripped from leaf filename
+    pytest.param("files/etc/fstab", "/etc/fstab", None, False, id="simple_system_file"),
+    pytest.param("files/etc/0600.shadow", "/etc/shadow", 0o600, False, id="three_digit_mode"),
+    pytest.param("files/usr/local/bin/4755.suid", "/usr/local/bin/suid", 0o4755, False, id="four_digit_mode"),
+    pytest.param("files/etc/ns.resolv.conf", "/etc/resolv.conf", None, True, id="nosync_prefix"),
+    pytest.param("files/etc/ns.0640.secret.conf", "/etc/secret.conf", 0o640, True, id="nosync_then_mode"),
+    pytest.param("files/etc/0640.ns.secret.conf", "/etc/secret.conf", 0o640, True, id="mode_then_nosync"),
+    pytest.param("files/etc/0600.0644.conf", "/etc/conf", 0o644, False, id="chained_modes_last_wins"),
+    pytest.param("files/etc/800.conf", "/etc/800.conf", None, False, id="invalid_octal_digit_8"),
+    pytest.param("files/etc/99.conf", "/etc/99.conf", None, False, id="two_digit_not_mode"),
+    pytest.param("files/etc/12345.conf", "/etc/12345.conf", None, False, id="five_digit_not_mode"),
+    pytest.param("files/etc/ns.", "/etc/ns.", None, False, id="trailing_dot_no_name"),
+    pytest.param("files/etc/café 🚀.conf", "/etc/café 🚀.conf", None, False, id="unicode_emoji_filename"),
+    pytest.param("home/.bashrc", "HOME/.bashrc", None, False, id="home_dotfile"),
+    pytest.param("home/.ssh/0600.id_ed25519", "HOME/.ssh/id_ed25519", 0o600, False, id="home_nested_mode"),
+    pytest.param("home/ns.cache.json", "HOME/cache.json", None, True, id="home_nosync"),
   ],
 )
-def test_repo_to_system_relative_and_absolute(
+def test_repo_to_system_valid_mappings(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
-  repo_input: str,
-  expected_sys: Path | None,
-  expected_meta: paths_module.PathMeta,
+  rel_path: str,
+  expected_subpath: str,
+  expected_mode: int | None,
+  expected_no_sync: bool,
 ) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
+  fake_home = tmp_path / "user_home"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
 
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-  rel = Path(repo_input)
-  if expected_sys is None:
-    tail = Path(*rel.parts[1:])
-    clean_name = tail.name.removeprefix("ns.")
-    expected = home / tail.with_name(clean_name)
-  else:
-    expected = expected_sys
-
-  assert layout.repo_to_system(rel) == (expected, expected_meta)
-  assert layout.repo_to_system(layout.root / rel) == (expected, expected_meta)
+  for candidate in (Path(rel_path), layout.root / rel_path):
+    sys_path, meta = layout.repo_to_system(candidate)
+    if expected_subpath.startswith("HOME/"):
+      expected = fake_home / expected_subpath.removeprefix("HOME/")
+    else:
+      expected = Path(expected_subpath)
+    assert sys_path == expected
+    assert meta == CONTRACT.PathMeta(mode=expected_mode, no_sync=expected_no_sync)
 
 
 @pytest.mark.parametrize(
-  "repo_input",
+  "bad_repo_path",
   [
-    "files/etc/888.not-octal.conf",
-    "files/etc/12.too-short.conf",
-    "files/etc/12345.too-long.conf",
-    "files/etc/nsx.not-prefix.conf",
+    pytest.param(Path(""), id="empty_path"),
+    pytest.param(Path("files"), id="bare_files_dir"),
+    pytest.param(Path("home"), id="bare_home_dir"),
+    pytest.param(Path("modules/base.py"), id="modules_dir_rejected"),
+    pytest.param(Path("unsorted/etc/foo"), id="unknown_prefix"),
+    pytest.param(Path("files/etc/../passwd"), id="traversal_dotdot"),
+    pytest.param(Path("/outside/repo/files/etc/foo"), id="outside_repo_absolute"),
   ],
 )
-def test_repo_to_system_leaves_non_matching_prefixes_intact(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_input: str
-) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
+def test_repo_to_system_invalid_paths_raise_repo_error(tmp_path: Path, bad_repo_path: Path) -> None:
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+  with pytest.raises(CONTRACT.RepoError):
+    layout.repo_to_system(bad_repo_path)
 
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-  rel = Path(repo_input)
-  expected = Path("/") / Path(*rel.parts[1:])
 
-  assert layout.repo_to_system(rel) == (expected, META_CLS())
+def test_system_to_repo_maps_files_and_home_with_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  fake_home = tmp_path / "alice"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+
+  default_file = fake_home / ".bashrc"
+  default_file.write_text("export A=1\n")
+  default_file.chmod(0o644)
+  assert layout.system_to_repo(default_file) == layout.home_dir / ".bashrc"
+
+  secret_file = fake_home / ".ssh" / "id"
+  secret_file.parent.mkdir()
+  secret_file.write_text("key")
+  secret_file.chmod(0o600)
+  assert layout.system_to_repo(secret_file) == layout.home_dir / ".ssh" / "600.id"
+
+  suid_file = tmp_path / "suid_bin"
+  suid_file.write_text("bin")
+  suid_file.chmod(0o4755)
+  rel_suid = suid_file.relative_to("/")
+  assert layout.system_to_repo(suid_file) == layout.files_dir / rel_suid.with_name("4755.suid_bin")
+
+  symlink_file = fake_home / "link"
+  symlink_file.symlink_to(default_file)
+  assert layout.system_to_repo(symlink_file) == layout.home_dir / "link"
+
+  nonexistent_sys = Path("/etc/trued-does-not-exist")
+  assert layout.system_to_repo(nonexistent_sys) == layout.files_dir / "etc" / "trued-does-not-exist"
 
 
 @pytest.mark.parametrize(
-  "bad_path",
+  "bad_sys_path",
   [
-    Path(".."),
-    Path("../etc/passwd"),
-    Path("files"),
-    Path("home"),
-    Path("modules/foo.py"),
-    Path("other/etc/hosts"),
-    Path("/outside/files/etc/hosts"),
-    Path("/etc/passwd"),
+    pytest.param(Path("relative/file"), id="relative_path"),
+    pytest.param(Path("/"), id="bare_root"),
+    pytest.param(Path("/etc/../passwd"), id="traversal_dotdot"),
   ],
 )
-def test_repo_to_system_rejects_invalid_and_traversal_paths(
-  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_path: Path
-) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
-
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-  with pytest.raises(RepoError):
-    layout.repo_to_system(bad_path)
+def test_system_to_repo_invalid_paths_raise(tmp_path: Path, bad_sys_path: Path) -> None:
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+  with pytest.raises(CONTRACT.RepoError):
+    layout.system_to_repo(bad_sys_path)
 
 
-def test_system_to_repo_and_roundtrip_invariants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
-
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-
-  sys_etc = Path("/etc/ssh/sshd_config")
-  repo_etc = layout.system_to_repo(sys_etc)
-  assert repo_etc == layout.files_dir / "etc/ssh/sshd_config"
-  assert layout.repo_to_system(repo_etc) == (sys_etc, META_CLS())
-
-  sys_dot = home / ".zshrc"
-  repo_dot = layout.system_to_repo(sys_dot)
-  assert repo_dot == layout.home_dir / ".zshrc"
-  assert layout.repo_to_system(repo_dot) == (sys_dot, META_CLS())
+def test_system_to_repo_rejects_bare_home_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  fake_home = tmp_path / "alice"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+  with pytest.raises(CONTRACT.RepoError):
+    layout.system_to_repo(fake_home)
 
 
-def test_system_to_repo_preserves_non_default_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
-
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-
-  # Default file mode (0644) -> no prefix
-  default_file = home / "default.conf"
-  default_file.write_text("x")
-  os.chmod(default_file, 0o644)
-  assert layout.system_to_repo(default_file) == layout.home_dir / "default.conf"
-
-  # Non-default file mode (0600) -> 3-digit prefix
-  secret_file = home / "secret.key"
-  secret_file.write_text("x")
-  os.chmod(secret_file, 0o600)
-  mapped_secret = layout.system_to_repo(secret_file)
-  assert mapped_secret == layout.home_dir / "600.secret.key"
-  assert layout.repo_to_system(mapped_secret) == (secret_file, META_CLS(mode=0o600))
-
-  # Special permission bit (1755) -> 4-digit prefix
-  sticky_dir = home / "sticky"
-  sticky_dir.mkdir()
-  os.chmod(sticky_dir, 0o1755)
-  mapped_sticky = layout.system_to_repo(sticky_dir)
-  assert mapped_sticky == layout.home_dir / "1755.sticky"
-  assert layout.repo_to_system(mapped_sticky) == (sticky_dir, META_CLS(mode=0o1755))
-
-  # Default dir mode (0755) -> no prefix
-  normal_dir = home / "normal"
-  normal_dir.mkdir()
-  os.chmod(normal_dir, 0o755)
-  assert layout.system_to_repo(normal_dir) == layout.home_dir / "normal"
-
-  # Symlink to a restricted file -> no prefix (uses lstat)
-  link = home / "link.key"
-  link.symlink_to(secret_file)
-  assert layout.system_to_repo(link) == layout.home_dir / "link.key"
-
-  # Dangling symlink -> no prefix
-  dangling = home / "dangling"
-  dangling.symlink_to(home / "does-not-exist")
-  assert layout.system_to_repo(dangling) == layout.home_dir / "dangling"
+def test_system_to_repo_double_leading_slash_does_not_leak_value_error(tmp_path: Path) -> None:
+  """POSIX double-slash path '//etc/foo' is_absolute() is True, must raise RepoError not ValueError."""
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+  with pytest.raises(CONTRACT.RepoError):
+    layout.system_to_repo(Path("//etc/foo"))
 
 
 @pytest.mark.parametrize(
-  "bad_sys",
+  "filename",
   [
-    Path("etc/hosts"),
-    Path("/"),
-    Path("/etc/../passwd"),
+    pytest.param("404.html", id="numeric_prefix_html"),
+    pytest.param("ns.conf", id="ns_dot_conf"),
   ],
 )
-def test_system_to_repo_rejects_invalid_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_sys: Path) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
+def test_roundtrip_filename_starting_with_prefix_pattern(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  filename: str,
+) -> None:
+  """Round-trip system_to_repo -> repo_to_system must preserve ordinary filenames like '404.html' or 'ns.conf'."""
+  fake_home = tmp_path / "alice"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
 
-  layout = LAYOUT_CLS(root=tmp_path / "repo", user="alice")
-  with pytest.raises(RepoError):
-    layout.system_to_repo(bad_sys)
+  orig = fake_home / filename
+  orig.write_text("data")
+  orig.chmod(0o644)
+  mapped = layout.system_to_repo(orig)
+  roundtripped, _meta = layout.repo_to_system(mapped)
+  assert roundtripped == orig
 
-  with pytest.raises(RepoError):
-    layout.system_to_repo(home)
+
+def test_roundtrip_metamorphic_property(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  fake_home = tmp_path / "alice"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  layout = CONTRACT.RepoLayout(root=tmp_path / "repo", user="")
+
+  for rel in ("a.txt", "nested/dir/config.toml", ".hidden", "café/🚀.txt"):
+    p = fake_home / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("x")
+    p.chmod(0o600)
+    repo_p = layout.system_to_repo(p)
+    back, meta = layout.repo_to_system(repo_p)
+    assert back == p
+    assert meta.mode == 0o600
+    assert meta.no_sync is False
 
 
-def test_symlink_root_resolution_and_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  home = tmp_path / "home" / "alice"
-  home.mkdir(parents=True)
-  _stub_passwd(monkeypatch, {"alice": str(home)})
+def test_fast_scan_symlinks_ignores_and_monotonicity(tmp_path: Path) -> None:
+  (tmp_path / "keep").mkdir()
+  (tmp_path / "keep" / "a.txt").write_text("a")
+  (tmp_path / "keep" / "b.log").write_text("b")
+  (tmp_path / "skip_dir").mkdir()
+  (tmp_path / "skip_dir" / "secret.txt").write_text("s")
+  (tmp_path / "broken_link").symlink_to(tmp_path / "missing_target")
+  (tmp_path / "dir_link").symlink_to(tmp_path / "keep")
 
-  real_repo = tmp_path / "real_repo"
-  real_repo.mkdir()
-  link_repo = tmp_path / "link_repo"
-  os.symlink(real_repo, link_repo)
+  all_entries = set(CONTRACT.fast_scan(tmp_path))
+  # Symlinks yielded, directory symlink NOT descended into
+  assert tmp_path / "keep" / "a.txt" in all_entries
+  assert tmp_path / "keep" / "b.log" in all_entries
+  assert tmp_path / "broken_link" in all_entries
+  assert tmp_path / "dir_link" in all_entries
+  assert tmp_path / "skip_dir" / "secret.txt" in all_entries
 
-  first = LAYOUT_CLS(root=link_repo, user="alice")
-  second = LAYOUT_CLS(root=first.root, user="alice")
+  exact_set = {str(tmp_path / "skip_dir")}
+  exact_snapshot = set(exact_set)
+  pruned = set(CONTRACT.fast_scan(tmp_path, ignore_exact=exact_set, ignore_patterns=(r"\.log$",)))
+  assert exact_set == exact_snapshot  # input isolation
+  assert pruned < all_entries  # strict monotonicity
+  assert tmp_path / "skip_dir" / "secret.txt" not in pruned
+  assert tmp_path / "keep" / "b.log" not in pruned
+  assert tmp_path / "keep" / "a.txt" in pruned
 
-  assert first.root == real_repo.resolve()
-  assert first == second
+
+def test_fast_scan_single_pass_generator_patterns_and_missing_root(tmp_path: Path) -> None:
+  assert list(CONTRACT.fast_scan(tmp_path / "does_not_exist")) == []
+
+  (tmp_path / "a.txt").write_text("a")
+  (tmp_path / "b.tmp").write_text("b")
+  pat_gen = (p for p in [r"\.tmp$"])
+  found = list(CONTRACT.fast_scan(tmp_path, ignore_patterns=pat_gen))
+  assert found == [tmp_path / "a.txt"]
+
+
+def test_fast_scan_on_regular_file_root_handles_gracefully(tmp_path: Path) -> None:
+  """Passing a regular file as root to fast_scan should return empty, not crash with NotADirectoryError."""
+  file_path = tmp_path / "regular.txt"
+  file_path.write_text("hello")
+  assert list(CONTRACT.fast_scan(file_path)) == []
+
+
+@pytest.mark.parametrize(
+  "bad_val",
+  [
+    pytest.param(0, id="int_zero"),
+    pytest.param(-1, id="negative_one"),
+    pytest.param(sys.maxsize, id="sys_maxsize"),
+    pytest.param(float("nan"), id="nan"),
+    pytest.param(None, id="none"),
+  ],
+)
+def test_fast_scan_invalid_root_type_raises(bad_val: object) -> None:
+  with pytest.raises(TypeError):
+    list(CONTRACT.fast_scan(bad_val))  # type: ignore[arg-type]

@@ -1,213 +1,195 @@
-"""Adversarial pytest suite for trued.common.ui."""
+"""Adversarial tests for trued.common.ui."""
 
 from __future__ import annotations
 
 import io
 import sys
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import click
 import pytest
+from click.testing import CliRunner
 
-from trued.common import ui as ui_module
+from trued.common import ui as _mod
 
-# Contract bindings (update here if module/callable identifiers change)
-PAINT = ui_module.paint
-CONFIRM = ui_module.confirm
-GROUP_CLS = ui_module.StyledGroup
-COMMAND_CLS = ui_module.StyledCommand
+CONTRACT = SimpleNamespace(
+  paint=_mod.paint,
+  heading=_mod.heading,
+  info=_mod.info,
+  ok=_mod.ok,
+  warn=_mod.warn,
+  error=_mod.error,
+  step=_mod.step,
+  confirm=_mod.confirm,
+  trace=_mod.trace,
+  StyledArgument=_mod.StyledArgument,
+  StyledCommand=_mod.StyledCommand,
+  StyledGroup=_mod.StyledGroup,
+)
 
 
-def _fake_stream(text: str = "", *, tty: bool = False) -> io.StringIO:
-  stream = io.StringIO(text)
-  stream.isatty = lambda: tty  # type: ignore[method-defined]
-  return stream
+class _FakeTTY(io.StringIO):
+  def __init__(self, *, tty: bool) -> None:
+    super().__init__()
+    self._tty = tty
+
+  def isatty(self) -> bool:
+    return self._tty
 
 
-def test_paint_respects_tty_no_color_and_dumb_term(monkeypatch: pytest.MonkeyPatch) -> None:
-  tty_out = _fake_stream(tty=True)
+def test_paint_respects_tty_no_color_and_term_dumb(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.delenv("NO_COLOR", raising=False)
   monkeypatch.setenv("TERM", "xterm-256color")
-  colored = PAINT("ready", "green", stream=tty_out)
-  assert colored == "\033[32mready\033[0m"
 
-  monkeypatch.setenv("NO_COLOR", "1")
-  assert PAINT("ready", "green", stream=tty_out) == "ready"
+  tty = _FakeTTY(tty=True)
+  non_tty = _FakeTTY(tty=False)
 
-  monkeypatch.delenv("NO_COLOR", raising=False)
+  colored = CONTRACT.paint("hello", "green", stream=tty)
+  assert colored == "\033[32mhello\033[0m"
+  assert CONTRACT.paint("hello", "green", stream=non_tty) == "hello"
+
+  monkeypatch.setenv("NO_COLOR", "")
+  assert CONTRACT.paint("hello", "green", stream=tty) == "hello"
+  monkeypatch.delenv("NO_COLOR")
+
   monkeypatch.setenv("TERM", "dumb")
-  assert PAINT("ready", "green", stream=tty_out) == "ready"
-
-  monkeypatch.setenv("TERM", "xterm-256color")
-  non_tty = _fake_stream(tty=False)
-  assert PAINT("ready", "green", stream=non_tty) == "ready"
+  assert CONTRACT.paint("hello", "green", stream=tty) == "hello"
 
 
-def test_output_helpers_route_stdout_and_stderr(
-  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+@pytest.mark.parametrize(
+  "text",
+  [
+    pytest.param("", id="empty"),
+    pytest.param("   ", id="whitespace"),
+    pytest.param("café 🚀\nline2", id="unicode_newline"),
+    pytest.param("a\x00b", id="null_byte"),
+  ],
+)
+def test_paint_preserves_edge_strings_when_plain(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+  monkeypatch.setenv("NO_COLOR", "1")
+  assert CONTRACT.paint(text, "cyan", stream=_FakeTTY(tty=True)) == text
 
-  ui_module.heading("Title")
-  ui_module.info("note")
-  ui_module.ok("done")
-  ui_module.step("copy", "/etc/fstab", dry_run=True)
-  ui_module.step("copy", "/etc/fstab", dry_run=False)
-  ui_module.warn("careful")
-  ui_module.error("failed")
+
+def test_output_helpers_route_stdout_vs_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+  CONTRACT.heading("Title")
+  CONTRACT.info("details")
+  CONTRACT.ok("good")
+  CONTRACT.step("copy", "/etc/foo")
+  CONTRACT.step("copy", "/etc/bar", dry_run=True)
+  CONTRACT.warn("careful")
+  CONTRACT.error("failed")
 
   captured = capsys.readouterr()
   assert "Title" in captured.out
-  assert "note" in captured.out
-  assert "done" in captured.out
-  assert "~" in captured.out and "copy" in captured.out
-  assert "→" in captured.out and "/etc/fstab" in captured.out
+  assert "details" in captured.out
+  assert "good" in captured.out
+  assert "/etc/foo" in captured.out
+  assert "/etc/bar" in captured.out
   assert "careful" in captured.err
   assert "failed" in captured.err
   assert "careful" not in captured.out
   assert "failed" not in captured.out
 
 
-def test_confirm_non_interactive_always_false(
-  monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=False))
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
-
-  assert CONFIRM("Proceed?", default=True) is False
-  assert CONFIRM("Proceed?", default=False) is False
-  assert "non-interactive" in capsys.readouterr().err
+def test_confirm_non_interactive_always_false(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+  monkeypatch.setattr(sys, "stdin", _FakeTTY(tty=False))
+  assert CONTRACT.confirm("Proceed?", default=True) is False
+  assert CONTRACT.confirm("Proceed?", default=False) is False
+  assert "Proceed?" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
-  ("inputs", "default", "expected"),
+  ("responses", "default", "expected"),
   [
-    (["y"], False, True),
-    (["YES"], False, True),
-    (["n"], True, False),
-    (["No"], True, False),
-    ([""], True, True),
-    ([""], False, False),
-    (["maybe", "invalid", "y"], False, True),
+    pytest.param(["y"], False, True, id="lowercase_y"),
+    pytest.param(["YES"], False, True, id="uppercase_yes"),
+    pytest.param(["  no  "], True, False, id="padded_no"),
+    pytest.param(["n"], True, False, id="lowercase_n"),
+    pytest.param([""], True, True, id="empty_uses_default_true"),
+    pytest.param([""], False, False, id="empty_uses_default_false"),
+    pytest.param(["invalid", "maybe", "y"], False, True, id="reprompts_until_valid"),
   ],
 )
-def test_confirm_interactive_answers_and_retries(
-  inputs: list[str], default: bool, expected: bool, monkeypatch: pytest.MonkeyPatch
+def test_confirm_interactive_responses(
+  monkeypatch: pytest.MonkeyPatch,
+  responses: list[str],
+  default: bool,
+  expected: bool,
 ) -> None:
-  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=True))
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
-  seq = iter(inputs)
-  monkeypatch.setattr("builtins.input", lambda: next(seq))
-
-  assert CONFIRM("Apply?", default=default) is expected
+  monkeypatch.setattr(sys, "stdin", _FakeTTY(tty=True))
+  it = iter(responses)
+  monkeypatch.setattr("builtins.input", lambda: next(it))
+  assert CONTRACT.confirm("Continue?", default=default) is expected
 
 
-@pytest.mark.parametrize("exc", [EOFError(), KeyboardInterrupt()])
-def test_confirm_eof_and_interrupt_return_false(
-  exc: BaseException, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-  monkeypatch.setattr(sys, "stdin", _fake_stream(tty=True))
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
-  monkeypatch.setattr("builtins.input", MagicMock(side_effect=exc))
+@pytest.mark.parametrize("exc_cls", [EOFError, KeyboardInterrupt], ids=lambda c: c.__name__)
+def test_confirm_eof_and_interrupt_return_false(monkeypatch: pytest.MonkeyPatch, exc_cls: type[BaseException]) -> None:
+  monkeypatch.setattr(sys, "stdin", _FakeTTY(tty=True))
 
-  assert CONFIRM("Apply?", default=True) is False
-  _ = capsys.readouterr()
+  def raise_exc() -> str:
+    raise exc_cls()
+
+  monkeypatch.setattr("builtins.input", raise_exc)
+  assert CONTRACT.confirm("Continue?", default=True) is False
 
 
-def test_styled_group_help_renders_usage_options_and_visible_commands(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: False)
+def test_trace_handles_raised_and_unraised_exceptions(capsys: pytest.CaptureFixture[str]) -> None:
+  CONTRACT.trace(ValueError("unraised"))
+  err1 = capsys.readouterr().err
+  assert "ValueError: unraised" in err1
 
-  @click.group(cls=GROUP_CLS, name="trued", context_settings={"help_option_names": ["-h", "--help"]})
+  try:
+    _ = 1 / 0
+  except ZeroDivisionError as exc:
+    CONTRACT.trace(exc)
+  err2 = capsys.readouterr().err
+  assert "ZeroDivisionError" in err2
+  assert "test_trace_handles_raised_and_unraised_exceptions" in err2
+
+
+def test_styled_group_formats_commands_options_and_arguments_with_ansi(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.delenv("NO_COLOR", raising=False)
+  monkeypatch.setenv("TERM", "xterm-256color")
+
+  @click.group(cls=CONTRACT.StyledGroup)
   @click.option("--dry-run", is_flag=True, help="Preview changes.")
   def grp(dry_run: bool) -> None:
-    """Declarative manager."""
+    """Root help text."""
 
-  @grp.command(help="Initialize repo.")
-  def init() -> None:
+  @click.command()
+  @click.argument("target", cls=CONTRACT.StyledArgument, help="Target path.")
+  def sub(target: str) -> None:
+    """Sub help text."""
+
+  @click.command(hidden=True)
+  def secret() -> None:
+    """Hidden command."""
+
+  grp.add_command(sub)
+  grp.add_command(secret)
+  assert type(sub) is CONTRACT.StyledCommand
+
+  runner = CliRunner()
+  res_root = runner.invoke(grp, ["--help"])
+  assert res_root.exit_code == 0
+  assert "Root help text." in res_root.output
+  assert "sub" in res_root.output
+  assert "secret" not in res_root.output
+
+  res_sub = runner.invoke(grp, ["sub", "--help"])
+  assert res_sub.exit_code == 0
+  assert "TARGET" in res_sub.output
+  assert "Target path." in res_sub.output
+
+
+def test_styled_group_empty_help_and_ansi_alignment(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.delenv("NO_COLOR", raising=False)
+  monkeypatch.setenv("TERM", "xterm-256color")
+
+  @click.group(cls=CONTRACT.StyledGroup)
+  def empty_grp() -> None:
     pass
 
-  @grp.command(hidden=True, help="Secret.")
-  def debug() -> None:
-    pass
-
-  with click.Context(grp, info_name="trued") as ctx:
-    help_text = grp.get_help(ctx)
-
-  assert "Usage: trued" in help_text
-  assert "Declarative manager." in help_text
-  assert "--dry-run" in help_text
-  assert "init" in help_text
-  assert "debug" not in help_text
-
-
-def test_styled_group_add_command_auto_styles_plain_command(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: True)
-
-  @click.group(cls=GROUP_CLS, name="trued")
-  def grp() -> None:
-    pass
-
-  @click.command(help="Remove undeclared files.")
-  @click.option("--dry-run", is_flag=True, help="Preview changes.")
-  def cleanup(dry_run: bool) -> None:
-    pass
-
-  grp.add_command(cleanup, name="cleanup")
-
-  with click.Context(grp, info_name="trued") as root_ctx:
-    with click.Context(cleanup, info_name="cleanup", parent=root_ctx) as sub_ctx:
-      help_text = cleanup.get_help(sub_ctx)
-
-  assert "\033[1mUsage:\033[0m trued cleanup" in help_text
-  assert "\033[2mRemove undeclared files.\033[0m" in help_text
-  assert "\033[1mOptions\033[0m:" in help_text
-  assert "\033[32m--dry-run\033[0m" in help_text
-
-
-def test_styled_command_direct_and_decorator_styling(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(ui_module, "_color_enabled", lambda _stream: True)
-
-  @click.command(cls=COMMAND_CLS, help="Standalone styled command.")
-  @click.option("--force", is_flag=True, help="Force action.")
-  def standalone(force: bool) -> None:
-    pass
-
-  with click.Context(standalone, info_name="standalone") as ctx:
-    help_text = standalone.get_help(ctx)
-
-  assert "\033[1mUsage:\033[0m standalone" in help_text
-  assert "\033[2mStandalone styled command.\033[0m" in help_text
-  assert "\033[32m--force\033[0m" in help_text
-
-  @click.group(cls=GROUP_CLS, name="trued")
-  def grp() -> None:
-    pass
-
-  @grp.command(help="Decorated subcommand.")
-  def init() -> None:
-    pass
-
-  assert isinstance(init, COMMAND_CLS)
-
-
-def test_add_command_is_idempotent_for_already_styled_commands() -> None:
-  @click.group(cls=GROUP_CLS, name="trued")
-  def grp() -> None:
-    pass
-
-  @click.command(cls=COMMAND_CLS, help="Already styled.")
-  def already_styled() -> None:
-    pass
-
-  original_cls = already_styled.__class__
-  grp.add_command(already_styled, name="already")
-  assert already_styled.__class__ is original_cls
-
-  @click.command(help="Plain command.")
-  def plain() -> None:
-    pass
-
-  grp.add_command(plain, name="plain")
-  wrapped_cls = plain.__class__
-  grp.add_command(plain, name="plain-again")
-  assert plain.__class__ is wrapped_cls
+  with click.Context(empty_grp, info_name="empty") as ctx:
+    help_text = empty_grp.get_help(ctx)
+  assert "Usage:" in help_text

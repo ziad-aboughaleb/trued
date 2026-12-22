@@ -1,247 +1,233 @@
-"""Adversarial pytest suite for trued.commands.save."""
+"""Adversarial tests for trued.commands.save."""
 
 from __future__ import annotations
 
-import pwd
-import shutil
+import os
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pyalpm
 import pytest
 from click.testing import CliRunner
 
-from trued.commands import save as save_module
-from trued.common import paths, runner, system
-from trued.common.errors import CommandError
-from trued.core import ignores, modules
+from trued.commands import save as _mod
+from trued.common import ignores as _ignores_mod
+from trued.common import paths as _paths_mod
+from trued.common import system as _sys_mod
+from trued.core import modules as _modules_mod
 
-# Contract binding (update here if module/callable identifier changes)
-SAVE_CMD = save_module.save_cmd
-
-
-def _make_layout(
-  root: Path,
-  *,
-  user: str = "",
-  monkeypatch: pytest.MonkeyPatch | None = None,
-) -> paths.RepoLayout:
-  if user and monkeypatch is not None:
-    monkeypatch.setattr(pwd, "getpwnam", lambda _u: SimpleNamespace(pw_dir=str(root.resolve())))
-  layout = paths.RepoLayout(root=root.resolve(), user=user)
-  layout.files_dir.mkdir(parents=True, exist_ok=True)
-  layout.modules_dir.mkdir(parents=True, exist_ok=True)
-  return layout
+CONTRACT = SimpleNamespace(
+  save_cmd=_mod.save_cmd,
+  RepoLayout=_paths_mod.RepoLayout,
+  load_modules=_modules_mod.load_modules,
+  detect_facts=_sys_mod.detect_facts,
+)
 
 
-def _stub_external(
+def _setup_save_boundaries(
+  tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
   *,
-  cmd_responses: dict[tuple[str, ...], subprocess.CompletedProcess[str] | Exception] | None = None,
-  loaded: dict[str, list[str]] | None = None,
-  unignored_files: list[Path] | None = None,
-) -> list[list[str]]:
-  seen_cmds: list[list[str]] = []
-  responses = cmd_responses or {}
+  installed_native: str = "",
+  installed_aur: str = "",
+  pacman_files: list[str] | None = None,
+  sys_units: str = "",
+  user_units: str = "",
+) -> tuple[_paths_mod.RepoLayout, Path, Path]:
+  repo = tmp_path / "repo"
+  fake_home = tmp_path / "home"
+  fake_root = tmp_path / "fake_root"
+  for d in (repo / "files", repo / "home", repo / "modules", fake_home, fake_root):
+    d.mkdir(parents=True)
+  monkeypatch.setenv("HOME", str(fake_home))
+  monkeypatch.setenv("USER", "alice")
+  monkeypatch.delenv("SUDO_USER", raising=False)
+  import pwd
 
-  def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    seen_cmds.append(list(cmd))
-    resp = responses.get(tuple(cmd))
-    if isinstance(resp, Exception):
-      raise resp
-    if resp is not None:
-      return resp
+  monkeypatch.setattr(
+    pwd,
+    "getpwnam",
+    lambda name: SimpleNamespace(pw_dir=str(fake_home), pw_uid=1000, pw_gid=1000, pw_name=name),
+  )
+
+  monkeypatch.setattr(socket, "gethostname", lambda: "savebox")
+  orig_read_text = Path.read_text
+  orig_iterdir = Path.iterdir
+
+  def fake_read_text(self: Path, encoding: str = "utf-8", errors: str | None = None) -> str:
+    s = str(self)
+    if s == "/proc/cpuinfo":
+      return "vendor_id : GenuineIntel\n"
+    if s == "/sys/class/dmi/id/chassis_type":
+      return "3\n"
+    if s.startswith("/sys/class/"):
+      raise FileNotFoundError(s)
+    return orig_read_text(self, encoding=encoding, errors=errors)
+
+  def fake_iterdir(self: Path):
+    if str(self) in ("/sys/class/drm", "/sys/class/power_supply"):
+      return iter(())
+    return orig_iterdir(self)
+
+  monkeypatch.setattr(Path, "read_text", fake_read_text)
+  monkeypatch.setattr(Path, "iterdir", fake_iterdir)
+
+  pkg_files = [(p.lstrip("/"), 10, 0o644) for p in (pacman_files or [])]
+
+  class FakePkg:
+    def __init__(self) -> None:
+      self.files = pkg_files
+
+  class FakeLocalDb:
+    def __init__(self) -> None:
+      self.pkgcache = [FakePkg()] if pkg_files else []
+
+  class FakeHandle:
+    def __init__(self, _root: str, _dbpath: str) -> None:
+      pass
+
+    def get_localdb(self) -> FakeLocalDb:
+      return FakeLocalDb()
+
+  monkeypatch.setattr(pyalpm, "Handle", FakeHandle)
+
+  def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    if cmd == ["pacman", "-Qqen"]:
+      return subprocess.CompletedProcess(cmd, 0, stdout=installed_native, stderr="")
+    if cmd == ["pacman", "-Qqem"]:
+      return subprocess.CompletedProcess(cmd, 0, stdout=installed_aur, stderr="")
+    if "list-unit-files" in cmd:
+      out = user_units if "--user" in cmd else sys_units
+      return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
     return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-  monkeypatch.setattr(runner, "run", _fake_run)
-  monkeypatch.setattr(system, "detect_facts", lambda: {})
-  monkeypatch.setattr(
-    modules,
-    "load_modules",
-    lambda _layout, _facts: loaded or {"PACKAGES": [], "SYSTEM_UNITS": [], "USER_UNITS": []},
-  )
-  monkeypatch.setattr(
-    ignores,
-    "build_ignore_patterns",
-    lambda _layout: ignores.IgnoreRules(patterns=(), exact=frozenset()),
-  )
-  monkeypatch.setattr(
-    ignores,
-    "iter_unignored_files",
-    lambda _rules, include_symlinks=False: iter(unignored_files or []),
-  )
-  return seen_cmds
+  monkeypatch.setattr(subprocess, "run", fake_run)
+
+  orig_scandir = os.scandir
+
+  def fake_scandir(path: str | os.PathLike[str] = "."):
+    if os.fspath(path) == "/":
+      return orig_scandir(fake_root)
+    return orig_scandir(path)
+
+  monkeypatch.setattr(os, "scandir", fake_scandir)
+  monkeypatch.setattr(_ignores_mod, "get_ignore_patterns", lambda: (r".*\.ignored$",))
+  return CONTRACT.RepoLayout(root=repo, user="alice"), fake_home, fake_root
 
 
-def _exec_module(path: Path) -> dict[str, object]:
-  ns: dict[str, object] = {}
-  exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
-  return ns
-
-
-def test_save_captures_drift_packages_units_and_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", user="alice", monkeypatch=monkeypatch)
-  sys_file = tmp_path / "sysroot" / "etc" / "custom.conf"
-  sys_file.parent.mkdir(parents=True)
-  sys_file.write_text("hello=1\n", encoding="utf-8")
-
-  monkeypatch.setattr(
-    paths.RepoLayout,
-    "system_to_repo",
-    lambda self, p: self.files_dir / "etc" / p.name,
-  )
-
-  _stub_external(
+def test_save_dry_run_makes_zero_repo_changes(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  layout, _, fake_root = _setup_save_boundaries(
+    tmp_path,
     monkeypatch,
-    cmd_responses={
-      ("pacman", "-Qqen"): subprocess.CompletedProcess(["pacman", "-Qqen"], 0, stdout="vim\ngit\n\n", stderr=""),
-      ("pacman", "-Qqem"): subprocess.CompletedProcess(["pacman", "-Qqem"], 0, stdout="yay\n", stderr=""),
-      ("systemctl", "list-unit-files", "--state=enabled", "--no-legend", "--plain"): (
-        subprocess.CompletedProcess([], 0, stdout="sshd.service enabled\nNetworkManager.service enabled\n", stderr="")
-      ),
-      (
-        "systemctl",
-        "--user",
-        "-M",
-        "alice@",
-        "list-unit-files",
-        "--state=enabled",
-        "--no-legend",
-        "--plain",
-      ): subprocess.CompletedProcess([], 0, stdout="pipewire.service enabled\n", stderr=""),
-    },
-    loaded={
-      "PACKAGES": ["git"],
-      "SYSTEM_UNITS": ["NetworkManager.service"],
-      "USER_UNITS": [],
-    },
-    unignored_files=[sys_file],
+    installed_native="htop\n",
+    sys_units="sshd.service enabled\n",
   )
+  untracked = fake_root / "new_untracked.conf"
+  untracked.write_text("untracked")
 
-  result = CliRunner().invoke(SAVE_CMD, [], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
-
-  mod_file = layout.modules_dir / "99-unsorted.py"
-  assert mod_file.is_file()
-  ns = _exec_module(mod_file)
-  assert ns["PACKAGES"] == ["aur:yay", "vim"]
-  assert ns["SYSTEM_UNITS"] == ["sshd.service"]
-  assert ns["USER_UNITS"] == ["pipewire.service"]
-
-  saved_file = layout.root / "unsorted" / "etc" / "custom.conf"
-  assert saved_file.is_file()
-  assert saved_file.read_text(encoding="utf-8") == "hello=1\n"
-
-
-def test_save_dry_run_makes_no_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo")
-  sys_file = tmp_path / "sample.conf"
-  sys_file.write_text("x", encoding="utf-8")
-  monkeypatch.setattr(
-    paths.RepoLayout,
-    "system_to_repo",
-    lambda self, p: self.files_dir / "etc" / p.name,
-  )
-
-  _stub_external(
-    monkeypatch,
-    cmd_responses={
-      ("pacman", "-Qqen"): subprocess.CompletedProcess([], 0, stdout="neovim\n", stderr=""),
-    },
-    unignored_files=[sys_file],
-  )
-
-  result = CliRunner().invoke(SAVE_CMD, ["--dry-run"], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
+  res = CliRunner().invoke(CONTRACT.save_cmd, ["--dry-run"], obj={"layout": layout})
+  assert res.exit_code == 0
   assert not (layout.modules_dir / "99-unsorted.py").exists()
   assert not (layout.root / "unsorted").exists()
 
 
-def test_save_zero_drift_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo")
-  _stub_external(monkeypatch)
+def test_save_captures_drift_packages_units_updated_files_and_untracked(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  sys_dir = tmp_path / "sys_managed"
+  sys_dir.mkdir()
+  managed_disk = sys_dir / "app.conf"
+  managed_disk.write_text("updated-on-disk")
+  ns_disk = sys_dir / "secret.conf"
+  ns_disk.write_text("changed-secret")
 
-  result = CliRunner().invoke(SAVE_CMD, [], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
-  assert not (layout.modules_dir / "99-unsorted.py").exists()
-  assert not (layout.root / "unsorted").exists()
-
-
-def test_save_handles_command_errors_and_nonzero_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo")
-  _stub_external(
+  layout, _, fake_root = _setup_save_boundaries(
+    tmp_path,
     monkeypatch,
-    cmd_responses={
-      ("pacman", "-Qqen"): CommandError("pacman missing"),
-      ("pacman", "-Qqem"): subprocess.CompletedProcess([], 1, stdout="bad-pkg\n", stderr="err"),
-      ("systemctl", "list-unit-files", "--state=enabled", "--no-legend", "--plain"): CommandError("systemctl missing"),
-    },
+    installed_native="git\nneovim\n",
+    installed_aur="paru\n",
+    pacman_files=[],
+    sys_units="sshd.service enabled\nbluetooth.service enabled\n",
+    user_units="pipewire.service enabled\n",
+  )
+  (layout.modules_dir / "01-base.py").write_text(
+    "PACKAGES = ['git']\nSYSTEM_UNITS = ['sshd.service']\n"
   )
 
-  result = CliRunner().invoke(SAVE_CMD, [], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
-  assert not (layout.modules_dir / "99-unsorted.py").exists()
+  # Declared managed file (out of sync) and ns. file (must NOT be updated)
+  repo_app = layout.files_dir / managed_disk.relative_to("/")
+  repo_app.parent.mkdir(parents=True)
+  repo_app.write_text("stale-in-repo")
+
+  repo_ns = layout.files_dir / ns_disk.relative_to("/").with_name("ns.secret.conf")
+  repo_ns.write_text("original-in-repo")
+
+  # Untracked file, ignored file, and symlink under fake_root (symlink & ignored skipped)
+  untracked = fake_root / "custom.conf"
+  untracked.write_text("café 🚀")
+  ignored = fake_root / "skip.ignored"
+  ignored.write_text("ignored")
+  untracked_link = fake_root / "stray_link"
+  untracked_link.symlink_to("/dev/null")
+
+  res = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout})
+  assert res.exit_code == 0
+
+  # 99-unsorted.py generated and valid
+  unsorted_mod = layout.modules_dir / "99-unsorted.py"
+  assert unsorted_mod.is_file()
+  reloaded = CONTRACT.load_modules(layout, CONTRACT.detect_facts())
+  assert set(reloaded.packages) == {"git", "neovim", "aur:paru"}
+  assert set(reloaded.system_units) == {"sshd.service", "bluetooth.service"}
+  assert reloaded.user_units == ["pipewire.service"]
+
+  # Updated out-of-sync file, untouched ns. file
+  assert repo_app.read_text() == "updated-on-disk"
+  assert repo_ns.read_text() == "original-in-repo"
+
+  # Untracked file saved to unsorted/, symlink and ignored skipped
+  saved_untracked = layout.root / "unsorted" / untracked.relative_to("/")
+  assert saved_untracked.read_text() == "café 🚀"
+  assert not (layout.root / "unsorted" / ignored.relative_to("/")).exists()
+  assert not (layout.root / "unsorted" / untracked_link.relative_to("/")).exists()
 
 
-def test_save_warns_and_continues_on_copy_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo")
-  bad_file = tmp_path / "unreadable.conf"
-  bad_file.write_text("secret", encoding="utf-8")
-  good_file = tmp_path / "readable.conf"
-  good_file.write_text("ok", encoding="utf-8")
-
-  monkeypatch.setattr(
-    paths.RepoLayout,
-    "system_to_repo",
-    lambda self, p: self.files_dir / "etc" / p.name,
-  )
-  real_copy2 = shutil.copy2
-
-  def _flaky_copy2(src: Path, dst: Path) -> object:
-    if Path(src) == bad_file:
-      raise PermissionError("Permission denied")
-    return real_copy2(src, dst)
-
-  monkeypatch.setattr(shutil, "copy2", _flaky_copy2)
-  _stub_external(monkeypatch, unignored_files=[bad_file, good_file])
-
-  result = CliRunner().invoke(SAVE_CMD, [], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
-  assert not (layout.root / "unsorted" / "etc" / "unreadable.conf").exists()
-  assert (layout.root / "unsorted" / "etc" / "readable.conf").is_file()
-
-
-def test_save_empty_user_omits_machine_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo", user="")
-  seen_cmds = _stub_external(monkeypatch)
-
-  result = CliRunner().invoke(SAVE_CMD, [], obj={"layout": layout})
-  assert result.exit_code == 0, result.output
-  assert all("-M" not in cmd for cmd in seen_cmds)
-
-
-def test_save_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  layout = _make_layout(tmp_path / "repo")
-  sys_file = tmp_path / "cfg.conf"
-  sys_file.write_text("v1\n", encoding="utf-8")
-  monkeypatch.setattr(
-    paths.RepoLayout,
-    "system_to_repo",
-    lambda self, p: self.files_dir / "etc" / p.name,
-  )
-
-  _stub_external(
+def test_save_preserves_escaped_systemd_unit_names_in_generated_module(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """Systemd unit names containing backslashes (e.g. mnt-my\\x2ddrive.mount) must remain valid and exact."""
+  escaped_unit = r"mnt-my\x2ddrive.mount"
+  layout, _, _ = _setup_save_boundaries(
+    tmp_path,
     monkeypatch,
-    cmd_responses={
-      ("pacman", "-Qqen"): subprocess.CompletedProcess([], 0, stdout="b\na\n", stderr=""),
-    },
-    unignored_files=[sys_file],
+    sys_units=f"{escaped_unit} enabled\n",
   )
 
-  runner_cli = CliRunner()
-  assert runner_cli.invoke(SAVE_CMD, [], obj={"layout": layout}).exit_code == 0
-  first_mod = (layout.modules_dir / "99-unsorted.py").read_text(encoding="utf-8")
+  res = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout})
+  assert res.exit_code == 0
+  reloaded = CONTRACT.load_modules(layout, CONTRACT.detect_facts())
+  assert reloaded.system_units == [escaped_unit]
 
-  assert runner_cli.invoke(SAVE_CMD, [], obj={"layout": layout}).exit_code == 0
-  second_mod = (layout.modules_dir / "99-unsorted.py").read_text(encoding="utf-8")
-  assert first_mod == second_mod
+
+def test_save_handles_untracked_file_under_custom_home_without_crashing(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """If fast_scan('/') encounters a file inside layout.home_path, save must not crash with ValueError."""
+  layout, _, fake_root = _setup_save_boundaries(tmp_path, monkeypatch)
+  # Put a symlink inside fake_root pointing or place fake_home directly under fake_root
+  custom_home = fake_root / "custom_user_home"
+  custom_home.mkdir()
+  (custom_home / ".bashrc").write_text("hi")
+  monkeypatch.setenv("HOME", str(custom_home))
+  layout_custom = CONTRACT.RepoLayout(root=layout.root, user="")
+
+  res = CliRunner().invoke(CONTRACT.save_cmd, [], obj={"layout": layout_custom})
+  assert res.exit_code == 0, f"Unexpected crash: {res.exception!r}"

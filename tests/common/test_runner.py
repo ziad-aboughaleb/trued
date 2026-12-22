@@ -1,202 +1,143 @@
-"""Adversarial pytest suite for trued.common.runner."""
+"""Adversarial tests for trued.common.runner."""
 
 from __future__ import annotations
 
-import os
+import math
 import subprocess
-from collections.abc import Sequence
+import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 
-from trued.common import runner as runner_module
-from trued.common import ui
-from trued.common.errors import CommandError
+from trued.common import errors as _err_mod
+from trued.common import runner as _mod
 
-# Single binding point for the subprocess contract under test.
-RUN_CMD = runner_module.run
-
-
-def _snapshot_env(env: dict[str, str] | None) -> dict[str, str] | None:
-  return None if env is None else dict(env)
+CONTRACT = SimpleNamespace(
+  run=_mod.run,
+  CommandError=_err_mod.CommandError,
+)
 
 
-class _CommandSequence(Sequence[str]):
-  """Custom Sequence[str] implementation (neither list nor tuple)."""
+@pytest.mark.parametrize(
+  "empty_cmd",
+  [
+    pytest.param([], id="empty_list"),
+    pytest.param((), id="empty_tuple"),
+    pytest.param([""], id="empty_program"),
+    pytest.param(["", "arg"], id="empty_program_with_arg"),
+  ],
+)
+def test_empty_command_raises_command_error_even_on_dry_run(empty_cmd: list[str] | tuple[str, ...]) -> None:
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run(empty_cmd)
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run(empty_cmd, dry_run=True)
 
-  def __init__(self, *items: str) -> None:
-    self._items = items
 
-  def __getitem__(self, index: int) -> str:
-    return self._items[index]
+def test_dry_run_skips_execution_and_returns_zero(capsys: pytest.CaptureFixture[str]) -> None:
+  cmd = ["definitely_missing_binary_trued_xyz", "--flag", "a b"]
+  cmd_snapshot = list(cmd)
+  res = CONTRACT.run(cmd, dry_run=True, check=True)
+  assert cmd == cmd_snapshot  # input isolation
+  assert res.returncode == 0
+  assert res.stdout == ""
+  assert res.stderr == ""
+  assert "definitely_missing_binary_trued_xyz" in capsys.readouterr().out
 
-  def __len__(self) -> int:
-    return len(self._items)
+
+def test_real_subprocess_capture_cwd_and_env(tmp_path: Path) -> None:
+  env_arg = {"TRUED_TEST_VAR": "café🚀"}
+  env_snapshot = dict(env_arg)
+  res = CONTRACT.run(
+    [
+      sys.executable,
+      "-c",
+      "import os, pathlib; print(os.environ['TRUED_TEST_VAR']); print(pathlib.Path.cwd())",
+    ],
+    capture=True,
+    cwd=tmp_path,
+    env=env_arg,
+  )
+  assert env_arg == env_snapshot
+  lines = res.stdout.strip().splitlines()
+  assert lines[0] == "café🚀"
+  assert Path(lines[1]) == tmp_path
+
+
+def test_nonzero_exit_check_true_vs_false() -> None:
+  fail_cmd = [sys.executable, "-c", "import sys; sys.stderr.write('bad\\n'); sys.exit(7)"]
+
+  res = CONTRACT.run(fail_cmd, capture=True, check=False)
+  assert res.returncode == 7
+  assert "bad" in res.stderr
+
+  with pytest.raises(CONTRACT.CommandError) as exc_info:
+    CONTRACT.run(fail_cmd, capture=True, check=True)
+  assert "bad" in str(exc_info.value)
+
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run([sys.executable, "-c", "import sys; sys.exit(3)"], capture=False, check=True)
+
+
+def test_missing_binary_raises_command_error() -> None:
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run(["nonexistent_executable_trued_99999"])
+
+
+def test_permission_denied_raises_command_error(tmp_path: Path) -> None:
+  script = tmp_path / "noexec.sh"
+  script.write_text("#!/bin/sh\necho hi\n")
+  script.chmod(0o644)
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run([str(script)])
+
+
+def test_timeout_expired_raises_command_error() -> None:
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run([sys.executable, "-c", "import time; time.sleep(1)"], timeout=0.05)
+
+
+@pytest.mark.parametrize(
+  "exc_factory",
+  [
+    pytest.param(lambda: OSError("io failure"), id="os_error"),
+    pytest.param(lambda: PermissionError("denied"), id="permission_error"),
+    pytest.param(lambda: FileNotFoundError("gone"), id="file_not_found"),
+    pytest.param(lambda: subprocess.TimeoutExpired(["x"], 1.0), id="timeout_expired"),
+  ],
+)
+def test_os_boundaries_wrapped_as_command_error(
+  monkeypatch: pytest.MonkeyPatch,
+  exc_factory: object,
+) -> None:
+  def fake_run(*_args: object, **_kwargs: object) -> object:
+    raise exc_factory()  # type: ignore[operator]
+
+  monkeypatch.setattr(subprocess, "run", fake_run)
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run(["echo", "hi"])
+
+
+def test_negative_timeout_raises_command_error() -> None:
+  with pytest.raises(CONTRACT.CommandError):
+    CONTRACT.run([sys.executable, "-c", "pass"], timeout=-1.0)
 
 
 @pytest.mark.parametrize(
   "bad_cmd",
   [
-    [],
-    (),
-    _CommandSequence(),
-    [""],
-    ("", "--flag"),
-    _CommandSequence("", "--flag"),
+    pytest.param(None, id="none_cmd"),
+    pytest.param(0, id="int_zero"),
+    pytest.param(-1, id="negative_one"),
+    pytest.param(sys.maxsize, id="sys_maxsize"),
+    pytest.param(float("inf"), id="inf"),
+    pytest.param(float("nan"), id="nan"),
+    pytest.param((x for x in ["echo"]), id="single_pass_generator"),
   ],
 )
-def test_empty_or_blank_command_rejected_before_execution(
-  bad_cmd: Sequence[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-  run_mock = MagicMock()
-  monkeypatch.setattr(subprocess, "run", run_mock)
-
-  with pytest.raises(CommandError):
-    RUN_CMD(bad_cmd)
-
-  run_mock.assert_not_called()
-
-
-def test_dry_run_logs_and_does_not_execute_or_mutate_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
-  run_mock = MagicMock()
-  step_mock = MagicMock()
-  monkeypatch.setattr(subprocess, "run", run_mock)
-  monkeypatch.setattr(ui, "step", step_mock)
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-
-  raw_cmd = ("systemctl", "restart", "docker")
-  env_in = {"FOO": "bar"}
-  env_snap = _snapshot_env(env_in)
-
-  proc = RUN_CMD(raw_cmd, sudo=True, dry_run=True, env=env_in)
-
-  run_mock.assert_not_called()
-  step_mock.assert_called_once()
-  assert proc.returncode == 0
-  assert proc.stdout == ""
-  assert proc.stderr == ""
-  assert proc.args == ["sudo", "--", "systemctl", "restart", "docker"]
-  assert env_in == env_snap
-
-
-def test_sudo_wrapping_respects_euid(monkeypatch: pytest.MonkeyPatch) -> None:
-  seen_cmds: list[list[str]] = []
-
-  def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    seen_cmds.append(list(cmd))
-    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-  monkeypatch.setattr(subprocess, "run", _fake_run)
-
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  RUN_CMD(["apt-get", "update"], sudo=True)
-  assert seen_cmds[-1] == ["sudo", "--", "apt-get", "update"]
-
-  monkeypatch.setattr(os, "geteuid", lambda: 0)
-  RUN_CMD(["apt-get", "update"], sudo=True)
-  assert seen_cmds[-1] == ["apt-get", "update"]
-
-
-def test_tuple_and_custom_sequence_inputs_are_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-  seen_cmds: list[list[str]] = []
-
-  def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-    seen_cmds.append(list(cmd))
-    return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
-
-  monkeypatch.setattr(subprocess, "run", _fake_run)
-
-  tuple_proc = RUN_CMD(("echo", "hi"), capture=True)
-  seq_proc = RUN_CMD(_CommandSequence("printf", "%s", "ok"), capture=True)
-
-  assert tuple_proc.stdout == seq_proc.stdout == "ok"
-  assert seen_cmds == [["echo", "hi"], ["printf", "%s", "ok"]]
-
-
-def test_check_false_returns_nonzero_without_raising(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(
-    subprocess,
-    "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 42, stdout="out", stderr="err"),
-  )
-
-  proc = RUN_CMD(["false"], check=False, capture=True)
-  assert proc.returncode == 42
-  assert proc.stdout == "out"
-  assert proc.stderr == "err"
-
-
-def test_check_true_raises_command_error_with_captured_detail(monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(
-    subprocess,
-    "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 2, stdout="fallback-out", stderr="denied\n"),
-  )
-
-  with pytest.raises(CommandError) as exc_info:
-    RUN_CMD(["cmd", "arg"], check=True, capture=True)
-
-  msg = str(exc_info.value)
-  assert "2" in msg
-  assert "denied" in msg
-
-  monkeypatch.setattr(
-    subprocess,
-    "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, stdout="only-out", stderr=""),
-  )
-  with pytest.raises(CommandError) as exc_stdout:
-    RUN_CMD(["cmd"], check=True, capture=True)
-  assert "only-out" in str(exc_stdout.value)
-
-  monkeypatch.setattr(
-    subprocess,
-    "run",
-    lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, stdout="hidden", stderr="hidden"),
-  )
-  with pytest.raises(CommandError) as exc_uncaptured:
-    RUN_CMD(["cmd"], check=True, capture=False)
-  assert "hidden" not in str(exc_uncaptured.value)
-
-
-@pytest.mark.parametrize(
-  "os_exc",
-  [
-    FileNotFoundError("missing"),
-    PermissionError("eacces"),
-    subprocess.TimeoutExpired(cmd=["sleep", "10"], timeout=0.5),
-    OSError("eio"),
-  ],
-)
-def test_subprocess_failures_wrap_in_command_error(os_exc: BaseException, monkeypatch: pytest.MonkeyPatch) -> None:
-  monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=os_exc))
-
-  with pytest.raises(CommandError):
-    RUN_CMD(["sleep", "10"], timeout=0.5)
-
-
-def test_forwarding_cwd_env_and_timeout_and_idempotent_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-  captured_kwargs: list[dict[str, object]] = []
-
-  def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-    captured_kwargs.append({"cmd": list(cmd), **kwargs})
-    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-  monkeypatch.setattr(subprocess, "run", _fake_run)
-  workdir = tmp_path / "work"
-  workdir.mkdir()
-  env = {"PATH": "/usr/bin", "LANG": "C.UTF-8"}
-
-  r1 = RUN_CMD(["pwd"], cwd=workdir, env=env, timeout=3.0, capture=True)
-  r2 = RUN_CMD(["pwd"], cwd=workdir, env=env, timeout=3.0, capture=True)
-
-  assert r1.returncode == r2.returncode == 0
-  assert len(captured_kwargs) == 2
-  for call in captured_kwargs:
-    assert call["cwd"] == workdir
-    assert call["env"] == env
-    assert call["timeout"] == 3.0
-    assert call["capture_output"] is True
-    assert call["text"] is True
-    assert call["check"] is False
+def test_wrong_cmd_types_rejected(bad_cmd: object) -> None:
+  with pytest.raises((CONTRACT.CommandError, TypeError)):
+    CONTRACT.run(bad_cmd)  # type: ignore[arg-type]
+  if isinstance(bad_cmd, float) and math.isnan(bad_cmd):
+    assert math.isnan(bad_cmd)

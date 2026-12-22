@@ -73,7 +73,8 @@ def cleanup_filesystem(
 
   pacman_managed = ignores.get_pacman_managed()
   ignore_exact = set(pacman_managed) | set(state_managed)
-  ignore_re = re.compile("|".join(f"(?:{p})" for p in ignore_patterns))
+  drift_ignore_patterns = [p.replace("home|", "") for p in ignore_patterns]
+  ignore_re = re.compile("|".join(f"(?:{p})" for p in drift_ignore_patterns))
 
   removed_files: list[Path] = []
   removed_symlinks: list[Path] = []
