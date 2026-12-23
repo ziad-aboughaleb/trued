@@ -1,4 +1,4 @@
-"""CLI command to remove undeclared files, broken symlinks, and drifted paths."""
+"""CLI command to remove undeclared files, broken symlinks, and drifted layout."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import click
 
-from trued.common import ignores, paths, ui
+from trued.common import ignores, layout, ui
 from trued.common.errors import CleanupError
 from trued.core import state
 
@@ -58,7 +58,7 @@ def _remove_entry(
 
 
 def cleanup_filesystem(
-  layout: paths.RepoLayout,
+  layout: layout.RepoLayout,
   *,
   root: Path = Path("/"),
   state_managed: set[str] | frozenset[str] = frozenset(),
@@ -66,7 +66,7 @@ def cleanup_filesystem(
   scan: bool = False,
   dry_run: bool = False,
 ) -> CleanupReport:
-  """Remove undeclared files, broken symlinks, and drifted paths."""
+  """Remove undeclared files, broken symlinks, and drifted layout."""
   ignore_patterns = ignores.get_ignore_patterns()
   if not ignore_patterns:
     raise CleanupError("ignore_patterns cannot be empty; refusing to clean filesystem.")
@@ -94,7 +94,7 @@ def cleanup_filesystem(
 
   # 2. Scan filesystem for undeclared files and broken symlinks (read-only)
   if scan:
-    for entry in paths.fast_scan(
+    for entry in layout.fast_scan(
       root,
       ignore_exact=ignore_exact,
       ignore_patterns=ignore_patterns,
@@ -121,7 +121,7 @@ def cleanup_filesystem(
 @click.option("--scan", is_flag=True, help="Also scan the filesystem for undeclared files and broken symlinks.")
 @click.pass_context
 def cleanup_cmd(ctx: click.Context, dry_run: bool, scan: bool) -> None:
-  """Remove undeclared files, broken symlinks, and drifted paths."""
+  """Remove undeclared files, broken symlinks, and drifted layout."""
   obj = ctx.obj or {}
   layout = obj["layout"]
   effective_dry_run: bool = bool(dry_run or obj.get("dry_run", False))

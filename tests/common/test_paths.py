@@ -1,4 +1,4 @@
-"""Adversarial tests for trued.common.paths."""
+"""Adversarial tests for trued.common.layout."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from trued.common import errors as _err_mod
-from trued.common import paths as _mod
+from trued.common import layout as _mod
 
 CONTRACT = SimpleNamespace(
   DEFAULT_FILE_MODE=_mod.DEFAULT_FILE_MODE,

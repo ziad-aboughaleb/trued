@@ -8,11 +8,11 @@ from pathlib import Path
 
 import click
 
-from trued.common import paths, ui
+from trued.common import layout, ui
 from trued.common.errors import RepoError
 
 
-def _pull_entry(src: Path, layout: paths.RepoLayout, *, dry_run: bool, force: bool) -> bool:
+def _pull_entry(src: Path, layout: layout.RepoLayout, *, dry_run: bool, force: bool) -> bool:
   """Copy a single file or preserve a symlink from the system into the repo."""
   dest = layout.system_to_repo(src)
   exists = dest.exists() or dest.is_symlink()
@@ -52,7 +52,7 @@ def _pull_entry(src: Path, layout: paths.RepoLayout, *, dry_run: bool, force: bo
 @click.pass_context
 def pull_cmd(ctx: click.Context, targets: tuple[Path, ...], dry_run: bool, force: bool) -> None:
   """Copy specified system or home paths into the repository using layout.system_to_repo()."""
-  layout: paths.RepoLayout = ctx.obj["layout"]
+  layout: layout.RepoLayout = ctx.obj["layout"]
   pulled = 0
   errors: list[tuple[Path, str]] = []
 
@@ -63,7 +63,7 @@ def pull_cmd(ctx: click.Context, targets: tuple[Path, ...], dry_run: bool, force
       errors.append((target, "Path does not exist"))
       continue
 
-    entries = list(paths.fast_scan(target)) if target.is_dir() and not target.is_symlink() else [target]
+    entries = list(layout.fast_scan(target)) if target.is_dir() and not target.is_symlink() else [target]
 
     for entry in entries:
       try:

@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 from trued.commands import save as _mod
 from trued.common import ignores as _ignores_mod
-from trued.common import paths as _paths_mod
+from trued.common import layout as _paths_mod
 from trued.common import system as _sys_mod
 from trued.core import modules as _modules_mod
 

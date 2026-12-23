@@ -11,12 +11,12 @@ from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
 from trued.commands.pull import pull_cmd
 from trued.commands.save import save_cmd
-from trued.common import paths, ui
+from trued.common import layout, ui
 from trued.common.errors import PrivilegeError, RepoError, StateError, TruedError
 from trued.core import state
 
 
-def _require_repo() -> paths.RepoLayout:
+def _require_repo() -> layout.RepoLayout:
   """Verify the state file exists, loads, points to a valid repo, and syncs managed files."""
   if not state.STATE_FILE.exists():
     ui.warn("No repository initialized yet.")
@@ -28,12 +28,12 @@ def _require_repo() -> paths.RepoLayout:
     ui.warn("Repository state file is invalid or unreadable.")
     ui.info("Run: trued init <path>")
     raise RepoError(str(exc)) from exc
-  layout = paths.RepoLayout(root=root)
+  layout = layout.RepoLayout(root=root)
   if layout.missing():
     ui.warn(f"Repository at {root} is missing or incomplete.")
     ui.info(f"Run: trued init {root}")
     raise RepoError(f"Invalid repository: {root}")
-  state.sync_managed_files(layout)
+  state.sync_state(layout)
   return layout
 
 
@@ -58,13 +58,13 @@ def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: obj
   layout = (click_ctx.obj or {}).get("layout")
   if layout is None and state.STATE_FILE.exists():
     try:
-      candidate = paths.RepoLayout(root=state.load_repo_path())
+      candidate = layout.RepoLayout(root=state.load_repo_path())
       if not candidate.missing():
         layout = candidate
     except StateError:
       return
   if layout is not None:
-    state.sync_managed_files(layout)
+    state.sync_state(layout)
 
 
 cli.add_command(init_cmd, name="init")

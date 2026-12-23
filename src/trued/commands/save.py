@@ -11,7 +11,7 @@ from pathlib import Path
 
 import click
 
-from trued.common import ignores, paths, system, ui
+from trued.common import ignores, layout, system, ui
 from trued.core import modules, packages, units
 
 
@@ -36,10 +36,10 @@ def _read_existing_unsorted(target: Path) -> tuple[set[str], set[str], set[str]]
   return data["PACKAGES"], data["SYSTEM_UNITS"], data["USER_UNITS"]
 
 
-def _collect_repo_managed(layout: paths.RepoLayout) -> dict[Path, tuple[Path, paths.PathMeta]]:
+def _collect_repo_managed(layout: layout.RepoLayout) -> dict[Path, tuple[Path, layout.PathMeta]]:
   """Map absolute system paths to (repo_path, PathMeta) for files tracked in repo/files/."""
-  managed: dict[Path, tuple[Path, paths.PathMeta]] = {}
-  for repo_path in paths.fast_scan(layout.files_dir):
+  managed: dict[Path, tuple[Path, layout.PathMeta]] = {}
+  for repo_path in layout.fast_scan(layout.files_dir):
     sys_path, meta = layout.repo_to_system(repo_path)
     if sys_path in managed and managed[sys_path][1].no_sync and not meta.no_sync:
       continue
@@ -47,13 +47,13 @@ def _collect_repo_managed(layout: paths.RepoLayout) -> dict[Path, tuple[Path, pa
   return managed
 
 
-def _collect_unsorted_nosync(layout: paths.RepoLayout) -> set[str]:
+def _collect_unsorted_nosync(layout: layout.RepoLayout) -> set[str]:
   """Return system paths whose counterpart in repo/unsorted/ has an `ns.` prefix."""
   unsorted_dir = layout.root / "unsorted"
   if not unsorted_dir.is_dir():
     return set()
   skipped: set[str] = set()
-  for entry in paths.fast_scan(unsorted_dir):
+  for entry in layout.fast_scan(unsorted_dir):
     rel = entry.relative_to(unsorted_dir)
     sys_path, meta = layout.repo_to_system(Path("files") / rel)
     if meta.no_sync:
@@ -113,7 +113,7 @@ def _write_unsorted_module(
 @click.pass_context
 def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   """Capture unmanaged and out-of-sync declared items into the repo."""
-  layout: paths.RepoLayout = ctx.obj["layout"]
+  layout: layout.RepoLayout = ctx.obj["layout"]
   facts = system.detect_facts()
   loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
 
@@ -177,7 +177,7 @@ def save_cmd(ctx: click.Context, dry_run: bool) -> None:
   # 2. Save untracked drift files into repo/unsorted/
   unsorted_dir = layout.root / "unsorted"
   ignore_patterns = ignores.get_ignore_patterns()
-  for entry in paths.fast_scan("/", ignore_exact=ignore_exact, ignore_patterns=ignore_patterns):
+  for entry in layout.fast_scan("/", ignore_exact=ignore_exact, ignore_patterns=ignore_patterns):
     if entry.is_symlink():
       continue
     repo_dest = layout.system_to_repo(entry)

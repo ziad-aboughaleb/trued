@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from trued.common import errors as _err_mod
-from trued.common import paths as _paths_mod
+from trued.common import layout as _paths_mod
 from trued.core import hooks as _mod
 
 CONTRACT = SimpleNamespace(

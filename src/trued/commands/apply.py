@@ -11,7 +11,7 @@ from pathlib import Path
 import click
 
 from trued.commands.cleanup import cleanup_cmd
-from trued.common import paths, system, ui
+from trued.common import layout, system, ui
 from trued.core import hooks, modules, packages, units
 
 
@@ -35,12 +35,12 @@ def _differs(target: Path, repo_path: Path) -> bool:
 def _copy_system_file(
   repo_path: Path,
   target: Path,
-  meta: paths.PathMeta,
+  meta: layout.PathMeta,
   *,
   dry_run: bool,
 ) -> None:
   """Copy a repo/files/ entry to disk with root:root ownership and requested mode."""
-  mode = meta.mode if meta.mode is not None else paths.DEFAULT_FILE_MODE
+  mode = meta.mode if meta.mode is not None else layout.DEFAULT_FILE_MODE
   if dry_run:
     ui.step("copy", f"{target} ({mode:03o}, root:root)", dry_run=True)
     return
@@ -63,7 +63,7 @@ def _copy_system_file(
 def _copy_home_file(
   repo_path: Path,
   target: Path,
-  meta: paths.PathMeta,
+  meta: layout.PathMeta,
   uid: int,
   gid: int,
   *,
@@ -97,7 +97,7 @@ def _copy_home_file(
 def _symlink_home_file(
   repo_path: Path,
   target: Path,
-  meta: paths.PathMeta,
+  meta: layout.PathMeta,
   uid: int,
   gid: int,
   *,
@@ -128,7 +128,7 @@ def _symlink_home_file(
 @click.pass_context
 def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
   """Strictly apply all modules, sync system/home files, sync units, and clean drift."""
-  layout: paths.RepoLayout = ctx.obj["layout"]
+  layout: layout.RepoLayout = ctx.obj["layout"]
   facts = system.detect_facts()
   loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
   changed = hooks.detect_changed(layout)
@@ -158,7 +158,7 @@ def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
 
   # 2. Copy system files (repo/files/ -> /, owned by root:root)
   errors: list[tuple[Path, str]] = []
-  for repo_path in sorted(paths.fast_scan(layout.files_dir)):
+  for repo_path in sorted(layout.fast_scan(layout.files_dir)):
     sys_path, meta = layout.repo_to_system(repo_path)
     if meta.no_sync:
       if not _differs(sys_path, repo_path) and meta.mode is None:
@@ -172,7 +172,7 @@ def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
 
   # 3. Symlink home files (repo/home/ -> ~, owned by target user); copy if no_sync
   uid, gid = _user_ids(layout.user) if layout.user else (0, 0)
-  for repo_path in sorted(paths.fast_scan(layout.home_dir)):
+  for repo_path in sorted(layout.fast_scan(layout.home_dir)):
     target, meta = layout.repo_to_system(repo_path)
     if meta.no_sync:
       if not _differs(target, repo_path) and meta.mode is None:

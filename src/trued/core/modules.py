@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import trued
-from trued.common import paths
+from trued.common import layout
 from trued.common.errors import ModuleError, RepoError
 from trued.common.system import SystemFacts
 
@@ -29,7 +29,7 @@ def _blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
   raise ModuleError(f"Imports are not allowed in modules (attempted to import '{name}')")
 
 
-def _build_globals(layout: paths.RepoLayout, facts: SystemFacts) -> dict[str, Any]:
+def _build_globals(layout: layout.RepoLayout, facts: SystemFacts) -> dict[str, Any]:
   safe_builtins = dict(vars(builtins))
   safe_builtins["__import__"] = _blocked_import
   return {
@@ -71,7 +71,7 @@ def _str_list(rel: Path, key: str, value: Any) -> list[str]:
   return items
 
 
-def load_modules(layout: paths.RepoLayout, facts: SystemFacts) -> ModuleConfig:
+def load_modules(layout: layout.RepoLayout, facts: SystemFacts) -> ModuleConfig:
   """Execute all modules in modules_dir and return a combined ModuleConfig."""
   modules_dir = layout.modules_dir
   if not modules_dir.is_dir():
@@ -80,7 +80,7 @@ def load_modules(layout: paths.RepoLayout, facts: SystemFacts) -> ModuleConfig:
   config = ModuleConfig()
   injected = _build_globals(layout, facts)
 
-  for module_path in sorted(paths.fast_scan(modules_dir)):
+  for module_path in sorted(layout.fast_scan(modules_dir)):
     rel = module_path.relative_to(modules_dir)
     if module_path.suffix != ".py" or any(p.startswith("_") for p in rel.parts) or not module_path.is_file():
       continue

@@ -5,7 +5,7 @@ from __future__ import annotations
 import filecmp
 from pathlib import Path
 
-from trued.common import paths, runner, ui
+from trued.common import layout, runner, ui
 
 
 def _dedupe(commands: list[str]) -> list[str]:
@@ -22,13 +22,13 @@ def _files_differ(sys_path: Path, repo_path: Path) -> bool:
   return not filecmp.cmp(sys_path, repo_path, shallow=False)
 
 
-def detect_changed(layout: paths.RepoLayout) -> set[Path]:
+def detect_changed(layout: layout.RepoLayout) -> set[Path]:
   """Return system paths where the file on disk differs from the repo copy (or is missing)."""
   changed: set[Path] = set()
   for base in (layout.files_dir, layout.home_dir):
     if not base.is_dir():
       continue
-    for repo_path in paths.fast_scan(base):
+    for repo_path in layout.fast_scan(base):
       sys_path, meta = layout.repo_to_system(repo_path)
       if meta.no_sync:
         continue

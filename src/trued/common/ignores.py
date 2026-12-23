@@ -1,4 +1,4 @@
-"""Ignore patterns for critical system paths."""
+"""Ignore patterns for critical system layout."""
 
 from __future__ import annotations
 

@@ -1,0 +1,94 @@
+"""Custom Click classes with ANSI-styled help output."""
+
+from __future__ import annotations
+
+import re
+
+import click
+
+from .console import paint
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _visible_len(text: str) -> int:
+  return len(_ANSI_RE.sub("", text))
+
+
+def _write_dl(formatter: click.HelpFormatter, rows: list[tuple[str, str]], col_spacing: int = 2) -> None:
+  """Write a definition list aligned by visible (non-ANSI) width."""
+  if not rows:
+    return
+  col_width = max(_visible_len(term) for term, _ in rows) + col_spacing
+  for term, definition in rows:
+    pad = " " * max(1, col_width - _visible_len(term))
+    formatter.write(f"  {term}{pad}{definition}\n")
+
+
+class StyledArgument(click.Argument):
+  """Click Argument with an optional help description."""
+
+  def __init__(self, *args, help: str = "", **kwargs) -> None:
+    super().__init__(*args, **kwargs)
+    self.help = help
+
+
+class StyledCommand(click.Command):
+  """Click Command with styled usage, help text, arguments, and options."""
+
+  def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    pieces = self.collect_usage_pieces(ctx)
+    formatter.write(f"{paint('Usage:', 'bold')} {ctx.command_path} {' '.join(pieces)}\n")
+
+  def format_help_text(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    if self.help:
+      formatter.write(f"\n  {paint(self.help, 'dim')}\n")
+
+  def format_arguments(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    args = [
+      (paint(param.make_metavar(ctx), "cyan"), paint(getattr(param, "help", ""), "dim"))
+      for param in self.get_params(ctx)
+      if isinstance(param, click.Argument)
+    ]
+    if args:
+      with formatter.section(paint("Arguments", "bold")):
+        _write_dl(formatter, args)
+
+  def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    opts = [
+      (paint(rv[0], "green"), paint(rv[1], "dim"))
+      for param in self.get_params(ctx)
+      if isinstance(param, click.Option) and (rv := param.get_help_record(ctx)) is not None
+    ]
+    if opts:
+      with formatter.section(paint("Options", "bold")):
+        _write_dl(formatter, opts)
+
+
+class StyledGroup(StyledCommand, click.Group):
+  """Click Group that styles itself and all registered subcommands."""
+
+  command_class = StyledCommand
+
+  def add_command(self, cmd: click.Command, name: str | None = None) -> None:
+    if type(cmd) is click.Group:
+      cmd.__class__ = StyledGroup
+    elif type(cmd) is click.Command:
+      cmd.__class__ = StyledCommand
+    super().add_command(cmd, name=name)
+
+  def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    super().format_options(ctx, formatter)
+    self.format_commands(ctx, formatter)
+
+  def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    commands: list[tuple[str, str]] = []
+    for subcommand in self.list_commands(ctx):
+      cmd = self.get_command(ctx, subcommand)
+      if cmd is None or cmd.hidden:
+        continue
+      help_str = cmd.get_short_help_str(limit=formatter.width)
+      commands.append((paint(subcommand, "cyan"), paint(help_str, "dim")))
+    if commands:
+      with formatter.section(paint("Commands", "bold")):
+        _write_dl(formatter, commands)

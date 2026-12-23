@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from trued.commands import pull as _mod
-from trued.common import paths as _paths_mod
+from trued.common import layout as _paths_mod
 
 CONTRACT = SimpleNamespace(
   pull_cmd=_mod.pull_cmd,

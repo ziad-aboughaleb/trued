@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from trued.common import paths, ui
+from trued.common import layout, ui
 from trued.common.errors import RepoError
 from trued.core import state
 
@@ -32,7 +32,7 @@ def _chown_to_sudo_user(path: Path) -> None:
 def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
   """Initialize a new trued repository at PATH."""
   effective_dry_run: bool = bool(dry_run or (click_ctx.obj or {}).get("dry_run", False))
-  layout = paths.RepoLayout(root=path)
+  layout = layout.RepoLayout(root=path)
   root = layout.root
   required = (layout.files_dir, layout.home_dir, layout.modules_dir)
 
