@@ -31,3 +31,7 @@ class CleanupError(TruedError):
 
 class PrivilegeError(TruedError):
   """Command requires root privileges."""
+
+
+class ManifestError(TruedError):
+  """Manifest file failed to parse or validate."""

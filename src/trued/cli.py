@@ -55,16 +55,16 @@ def cli(click_ctx: click.Context) -> None:
 @cli.result_callback()
 @click.pass_context
 def _sync_after_command(click_ctx: click.Context, *_args: object, **_kwargs: object) -> None:
-  layout = (click_ctx.obj or {}).get("layout")
-  if layout is None and state.STATE_FILE.exists():
+  repo_layout = (click_ctx.obj or {}).get("layout")
+  if repo_layout is None and state.STATE_FILE.exists():
     try:
-      candidate = layout.RepoLayout(root=state.load_repo_path())
+      candidate = layout.RepoLayout(root=state.load_state().repo_path)
       if not candidate.missing():
-        layout = candidate
-    except StateError:
+        repo_layout = candidate
+    except (StateError, RepoError):
       return
-  if layout is not None:
-    state.sync_state(layout)
+  if repo_layout is not None:
+    state.sync_state(repo_layout)
 
 
 cli.add_command(init_cmd, name="init")

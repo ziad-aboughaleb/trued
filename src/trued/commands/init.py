@@ -32,15 +32,15 @@ def _chown_to_sudo_user(path: Path) -> None:
 def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
   """Initialize a new trued repository at PATH."""
   effective_dry_run: bool = bool(dry_run or (click_ctx.obj or {}).get("dry_run", False))
-  layout = layout.RepoLayout(root=path)
-  root = layout.root
-  required = (layout.files_dir, layout.home_dir, layout.modules_dir)
+  repo_layout = layout.RepoLayout(root=path)
+  root = repo_layout.root
+  required = (repo_layout.files_dir, repo_layout.home_dir, repo_layout.modules_dir)
 
   already_valid = False
   if root.exists():
     if not root.is_dir():
       raise RepoError(f"Path is not a directory: {root}")
-    missing = layout.missing()
+    missing = repo_layout.missing()
     if not missing:
       already_valid = True
     else:
@@ -52,7 +52,7 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
     if effective_dry_run:
       ui.step("save", str(state.STATE_FILE), dry_run=True)
     else:
-      state.save_repo_path(root)
+      state.save_state(repo_layout)
       ui.ok(f"Adopted existing repository at {root}")
     return
 
@@ -70,5 +70,5 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
   if effective_dry_run:
     ui.step("save", str(state.STATE_FILE), dry_run=True)
   else:
-    state.save_repo_path(root)
+    state.save_state(repo_layout)
     ui.ok(f"Initialized repository at {root}")
