@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import posixpath
 import pwd
 from dataclasses import dataclass
 from pathlib import Path
 
 from trued import __app_name__
-from trued.common.errors import RepoError
-
-
-def _norm_path(raw: str | Path, label: str = "Path") -> Path:
-  s = str(raw)
-  if not s or "\x00" in s:
-    raise RepoError(f"Invalid {label.lower()}: {raw!r}")
-  if s.startswith("//"):
-    s = "/" + s.lstrip("/")
-  return Path(posixpath.normpath(s))
+from trued.common.errors import PathError, RepoError
+from trued.common.paths import normalize_path
 
 
 @dataclass(frozen=True)
@@ -27,12 +18,11 @@ class RepoLayout:
   user_home: Path
 
   def __post_init__(self) -> None:
-    root = _norm_path(self.root, "Repository root")
-    home = _norm_path(self.user_home, "User home")
-    if not root.is_absolute():
-      raise RepoError(f"Repository root must be an absolute path: {self.root!r}")
-    if not home.is_absolute():
-      raise RepoError(f"User home must be an absolute path: {self.user_home!r}")
+    try:
+      root = normalize_path(self.root)
+      home = normalize_path(self.user_home)
+    except PathError as exc:
+      raise RepoError(str(exc)) from exc
 
     object.__setattr__(self, "root", root)
     object.__setattr__(self, "user_home", home)
@@ -89,14 +79,17 @@ class RepoLayout:
 
   def to_system_path(self, repo_path: str | Path) -> Path:
     """Convert a repo path (relative or absolute) to its equivalent system path."""
-    p = _norm_path(repo_path)
-    if p.is_absolute():
-      try:
-        rel = p.relative_to(self.root)
-      except ValueError as exc:
-        raise RepoError(f"Path is outside repository root: {repo_path}") from exc
-    else:
-      rel = p
+    raw = Path(repo_path)
+    try:
+      p = normalize_path(
+        raw,
+        allowed_roots=self.managed if raw.is_absolute() else None,
+        require_relative=not raw.is_absolute(),
+      )
+    except PathError as exc:
+      raise RepoError(str(exc)) from exc
+
+    rel = p.relative_to(self.root) if p.is_absolute() else p
 
     match rel.parts:
       case ("files", *rest):
@@ -104,14 +97,15 @@ class RepoLayout:
       case ("home", *rest):
         return self.user_home.joinpath(*rest)
       case _:
-        allowed = ", ".join(f"{n}/" for n in self.managed)
+        allowed = ", ".join(f"{d.name}/" for d in self.managed)
         raise RepoError(f"Path must be inside {allowed}: {repo_path}")
 
   def to_repo_path(self, system_path: str | Path) -> Path:
     """Convert an absolute system path to its equivalent absolute path in the repo."""
-    p = _norm_path(system_path, "System path")
-    if not p.is_absolute():
-      raise RepoError(f"System path must be absolute: {system_path}")
+    try:
+      p = normalize_path(system_path)
+    except PathError as exc:
+      raise RepoError(str(exc)) from exc
 
     try:
       return self.home_dir / p.relative_to(self.user_home)

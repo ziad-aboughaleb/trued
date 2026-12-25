@@ -1,21 +1,26 @@
-"""Ignore patterns for critical system layout."""
+"""Ignore patterns and matchers for critical system layout."""
 
 from __future__ import annotations
 
+import fnmatch
+import re
+from collections.abc import Callable, Sequence
+from functools import lru_cache
+from pathlib import Path
+
 import pyalpm
 
-from trued.common.errors import TruedError
+from trued.common.errors import RepoError
 
 
 # Fixed critical paths that trued must never manage, overwrite, or delete.
-def get_ignore_patterns() -> tuple[str, ...]:
-  """Returns a fixed tuple of critical path regex patterns."""
-  return (
-    # Root-level hidden entries (e.g., /.snapshots)
-    r"^/\.[^/]+(/|$)",
+@lru_cache(maxsize=1)
+def get_ignore_regex() -> re.Pattern[str]:
+  """Return a compiled regex of critical path ignore patterns."""
+  patterns = (
     # Critical root-level directories (except /etc and /usr/local)
-    r"^/(home|var|bin|sbin|lib|lib64|boot|dev|proc|sys|run|tmp|root|opt|srv|mnt|media)(/|$)",
-    r"^/usr/(?!local(?:/|$)).*",
+    r"^/(?!(?:etc|usr)(?:/|$))[^/]+",
+    r"^/usr/(?!local(?:/|$))[^/]+",
     # Package management, GPG keyring, mirrorlists, and TLS certificates
     r"^/etc/(pacman\.conf|ca-certificates)(/|$)",
     r"^/etc/pacman\.d/gnupg(/|$)",
@@ -41,16 +46,36 @@ def get_ignore_patterns() -> tuple[str, ...]:
     # Pacman merge/backup files
     r"\.(pacnew|pacsave)$",
   )
+  return re.compile("|".join(f"(?:{p})" for p in patterns))
 
 
 def get_pacman_managed(
   root: str = "/",
   dbpath: str = "/var/lib/pacman",
-) -> set[str]:
-  """Return a set of all file paths managed by pacman via pyalpm (excluding directories)."""
+) -> set[Path]:
+  """Return a set of all file and directory paths managed by pacman via pyalpm."""
   try:
     handle = pyalpm.Handle(root, dbpath)
     localdb = handle.get_localdb()
-    return {"/" + path for pkg in localdb.pkgcache for path, _size, _mode in pkg.files if not path.endswith("/")}
+    return {Path("/" + path.rstrip("/")) for pkg in localdb.pkgcache for path, _size, _mode in pkg.files}
   except pyalpm.error as exc:
-    raise TruedError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
+    raise RepoError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
+
+
+def make_ignore_matcher(
+  globs: Sequence[str] | None = None,
+) -> Callable[[Path], bool]:
+  """Build an ignore matcher combining hardcoded system rules with optional *globs*."""
+  exact_paths = get_pacman_managed()
+  regex = get_ignore_regex()
+  glob_patterns = tuple(globs) if globs else ()
+
+  def is_ignored(path: Path) -> bool:
+    if path in exact_paths:
+      return True
+    raw = str(path)
+    if regex.search(raw):
+      return True
+    return any(fnmatch.fnmatchcase(raw, g) or raw.startswith(g.rstrip("/") + "/") for g in glob_patterns)
+
+  return is_ignored

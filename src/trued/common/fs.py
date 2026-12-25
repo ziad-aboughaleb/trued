@@ -1,13 +1,11 @@
-"""Generalized filesystem helpers for files, symlinks, and directories."""
+"""Filesystem helpers for files, symlinks, and directories."""
 
 from __future__ import annotations
 
-import glob
 import grp
 import hashlib
 import os
 import pwd
-import re
 import shutil
 import stat
 from collections.abc import Iterator, Sequence
@@ -15,7 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from trued.common.errors import TruedError
+from trued.common.errors import FileError, PathError
+from trued.common.ignores import make_ignore_matcher
+from trued.common.paths import normalize_path
 
 PathKind = Literal["file", "dir", "symlink"]
 
@@ -27,91 +27,96 @@ class PathInfo:
   mode: int
   size: int
   sha256: str | None = None
-  target: str | None = None
+  target: Path | None = None
 
 
 def hash_file(path: Path, *, chunk_size: int = 65536) -> str | None:
-  """Compute SHA-256 digest of a regular file without following symlinks."""
+  """Return SHA-256 hex digest for a regular file without following symlinks, or None."""
+  target = normalize_path(path)
   try:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-      st = os.fstat(fd)
-      if not stat.S_ISREG(st.st_mode):
+    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+      if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
         return None
-      h = hashlib.sha256()
-      with os.fdopen(fd, "rb", closefd=False) as f:
-        for chunk in iter(lambda: f.read(chunk_size), b""):
-          h.update(chunk)
-      return h.hexdigest()
-    finally:
-      os.close(fd)
+      digest = hashlib.sha256()
+      for chunk in iter(lambda: file.read(chunk_size), b""):
+        digest.update(chunk)
+      return digest.hexdigest()
   except OSError:
     return None
 
 
 def read(path: Path) -> PathInfo:
-  """Inspect *path* (file, dir, or symlink) without following symlinks."""
+  """Return metadata for a file, dir, or symlink without following symlinks."""
+  target = normalize_path(path)
   try:
-    st = os.lstat(path)
+    file_stat = os.lstat(target)
   except OSError as exc:
-    raise TruedError(f"Cannot inspect {path}: {exc}") from exc
+    raise FileError(f"Cannot inspect {target}: {exc}") from exc
 
-  mode = stat.S_IMODE(st.st_mode)
-  if stat.S_ISLNK(st.st_mode):
-    return PathInfo(path=path, kind="symlink", mode=mode, size=st.st_size, target=os.readlink(path))
-  if stat.S_ISDIR(st.st_mode):
-    return PathInfo(path=path, kind="dir", mode=mode, size=st.st_size)
-  if stat.S_ISREG(st.st_mode):
-    return PathInfo(path=path, kind="file", mode=mode, size=st.st_size, sha256=hash_file(path))
-  raise TruedError(f"Unsupported file type at {path}")
-
-
-def _copy_file_nofollow(src: Path, dst: Path, *, chunk_size: int = 65536) -> None:
-  """Copy a regular file's bytes without following symlinks on src or dst."""
-  src_fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
-  try:
-    # Unlink an existing symlink at dst so O_NOFOLLOW won't fail or follow it
-    if dst.is_symlink():
-      dst.unlink()
-    dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    try:
-      with os.fdopen(src_fd, "rb", closefd=False) as sf, os.fdopen(dst_fd, "wb", closefd=False) as df:
-        for chunk in iter(lambda: sf.read(chunk_size), b""):
-          df.write(chunk)
-    finally:
-      os.close(dst_fd)
-  finally:
-    os.close(src_fd)
-
-
-def copy(src: Path, dst: Path) -> None:
-  """Copy a file, symlink, or directory tree from *src* to *dst* without following symlinks or altering modes."""
-  try:
-    st = os.lstat(src)
-  except OSError as exc:
-    raise TruedError(f"Source does not exist: {src}") from exc
-
-  dst.parent.mkdir(parents=True, exist_ok=True)
-
-  if stat.S_ISLNK(st.st_mode):
-    if dst.exists() or dst.is_symlink():
-      dst.unlink()
-    os.symlink(os.readlink(src), dst)
-  elif stat.S_ISDIR(st.st_mode):
-    shutil.copytree(
-      src,
-      dst,
-      symlinks=True,
-      copy_function=_copy_file_nofollow,
-      dirs_exist_ok=True,
+  mode = stat.S_IMODE(file_stat.st_mode)
+  if stat.S_ISLNK(file_stat.st_mode):
+    return PathInfo(
+      path=target,
+      kind="symlink",
+      mode=mode,
+      size=file_stat.st_size,
+      target=Path(os.readlink(target)),
     )
-  elif stat.S_ISREG(st.st_mode):
-    try:
-      _copy_file_nofollow(src, dst)
-    except OSError as exc:
-      raise TruedError(f"Failed to copy {src} to {dst}: {exc}") from exc
-  else:
-    raise TruedError(f"Unsupported source type: {src}")
+  if stat.S_ISDIR(file_stat.st_mode):
+    return PathInfo(path=target, kind="dir", mode=mode, size=file_stat.st_size)
+  if stat.S_ISREG(file_stat.st_mode):
+    return PathInfo(
+      path=target,
+      kind="file",
+      mode=mode,
+      size=file_stat.st_size,
+      sha256=hash_file(target),
+    )
+  raise FileError(f"Unsupported file type at {target}")
+
+
+def copy(src: Path, dst: Path, *, chunk_size: int = 65536) -> None:
+  """Copy a file, symlink, or directory tree without following symlinks."""
+  src_path = normalize_path(src)
+  dst_path = normalize_path(dst)
+
+  def _copy_file(src_file_path: Path | str, dst_file_path: Path | str) -> None:
+    dst_file_obj = Path(dst_file_path)
+    with os.fdopen(os.open(src_file_path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src_file:
+      if dst_file_obj.is_symlink():
+        dst_file_obj.unlink()
+      with os.fdopen(
+        os.open(dst_file_obj, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600),
+        "wb",
+      ) as dst_file:
+        for chunk in iter(lambda: src_file.read(chunk_size), b""):
+          dst_file.write(chunk)
+
+  try:
+    src_stat = os.lstat(src_path)
+  except OSError as exc:
+    raise FileError(f"Source does not exist: {src_path}") from exc
+
+  try:
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    if stat.S_ISLNK(src_stat.st_mode):
+      if dst_path.exists() or dst_path.is_symlink():
+        dst_path.unlink()
+      os.symlink(os.readlink(src_path), dst_path)
+    elif stat.S_ISDIR(src_stat.st_mode):
+      shutil.copytree(
+        src_path,
+        dst_path,
+        symlinks=True,
+        copy_function=_copy_file,
+        dirs_exist_ok=True,
+      )
+    elif stat.S_ISREG(src_stat.st_mode):
+      _copy_file(src_path, dst_path)
+    else:
+      raise FileError(f"Unsupported source type: {src_path}")
+  except (OSError, shutil.Error) as exc:
+    raise FileError(f"Failed to copy {src_path} to {dst_path}: {exc}") from exc
 
 
 def set_metadata(
@@ -121,36 +126,47 @@ def set_metadata(
   group: str | int | None = None,
   mode: int | None = None,
 ) -> None:
-  """Set owner, group, and/or mode on *path* (no-op for fields left as None)."""
+  """Set owner, group, and/or mode on *path*."""
+  target = normalize_path(path)
   try:
     uid = pwd.getpwnam(owner).pw_uid if isinstance(owner, str) else (-1 if owner is None else owner)
     gid = grp.getgrnam(group).gr_gid if isinstance(group, str) else (-1 if group is None else group)
     if uid != -1 or gid != -1:
-      os.chown(path, uid, gid, follow_symlinks=False)
-    if mode is not None and not path.is_symlink():
-      os.chmod(path, mode)
+      os.chown(target, uid, gid, follow_symlinks=False)
+    if mode is not None and not target.is_symlink():
+      os.chmod(target, mode)
   except (KeyError, OSError) as exc:
-    raise TruedError(f"Failed to set metadata on {path}: {exc}") from exc
+    raise FileError(f"Failed to set metadata on {target}: {exc}") from exc
 
 
-def delete(path: Path, *, stop_at: Path = Path("/")) -> None:
-  """Delete a file, symlink, or directory tree at *path* and prune empty parents up to *stop_at*."""
-  if not path.is_absolute():
-    raise TruedError(f"Refusing to delete non-absolute path as root: {path}")
-  if not stop_at.is_absolute():
-    raise TruedError(f"stop_at must be absolute: {stop_at}")
-  if path == stop_at or not path.is_relative_to(stop_at):
-    raise TruedError(f"Refusing to delete {path}: not strictly inside {stop_at}")
+def delete(
+  path: Path,
+  *,
+  globs: Sequence[str] | None = None,
+) -> None:
+  """Delete a file, symlink, or directory tree and prune empty parent dirs."""
+  target = normalize_path(path)
+  if target == target.parent:
+    raise PathError(f"Refusing to delete root path: {target}")
 
-  if path.is_symlink() or path.is_file():
-    path.unlink(missing_ok=True)
-  elif path.is_dir():
-    shutil.rmtree(path)
-  else:
-    return
+  is_ignored = make_ignore_matcher(globs=globs)
+  if is_ignored(target):
+    raise PathError(f"Refusing to delete protected path: {target}")
 
-  parent = path.parent
-  while parent != stop_at and parent != parent.parent:
+  try:
+    if target.is_symlink() or target.is_file():
+      target.unlink(missing_ok=True)
+    elif target.is_dir():
+      shutil.rmtree(target)
+    else:
+      return
+  except OSError as exc:
+    raise FileError(f"Failed to delete {target}: {exc}") from exc
+
+  parent = target.parent
+  while parent != parent.parent:
+    if is_ignored(parent):
+      break
     try:
       parent.rmdir()
     except OSError:
@@ -158,63 +174,50 @@ def delete(path: Path, *, stop_at: Path = Path("/")) -> None:
     parent = parent.parent
 
 
-def diff(a: Path, b: Path) -> bool:
-  """Return True if *a* and *b* have the same content (or link target)."""
+def diff(src: Path, dst: Path) -> bool:
+  """Return True if *src* and *dst* have matching content or link targets."""
+  src_path = normalize_path(src)
+  dst_path = normalize_path(dst)
   try:
-    sa, sb = os.lstat(a), os.lstat(b)
+    src_stat, dst_stat = os.lstat(src_path), os.lstat(dst_path)
   except OSError:
     return False
 
-  if stat.S_IFMT(sa.st_mode) != stat.S_IFMT(sb.st_mode):
+  if stat.S_IFMT(src_stat.st_mode) != stat.S_IFMT(dst_stat.st_mode):
     return False
-  if stat.S_ISLNK(sa.st_mode):
-    return os.readlink(a) == os.readlink(b)
-  if stat.S_ISREG(sa.st_mode):
-    if sa.st_size != sb.st_size:
-      return False
-    return hash_file(a) == hash_file(b)
-  return stat.S_ISDIR(sa.st_mode)
+  if stat.S_ISLNK(src_stat.st_mode):
+    return os.readlink(src_path) == os.readlink(dst_path)
+  if stat.S_ISREG(src_stat.st_mode):
+    return src_stat.st_size == dst_stat.st_size and hash_file(src_path) == hash_file(dst_path)
+  return stat.S_ISDIR(src_stat.st_mode)
 
 
 def scan(
-  root: str | os.PathLike[str] = "/",
-  ignore_exact: set[str] | None = None,
-  ignore_patterns: Sequence[str] | None = None,
+  root: Path = Path("/"),
   *,
-  include_dirs: bool = False,
+  globs: Sequence[str] | None = None,
+  include_dirs: bool = True,
+  max_depth: int | None = None,
 ) -> Iterator[Path]:
-  """Fast scan with exact/regex pruning, glob roots, and hidden files included."""
-  exact = {p.rstrip("/") or "/" for p in ignore_exact} if ignore_exact else set()
-  ignore_re = re.compile("|".join(f"(?:{p})" for p in ignore_patterns)) if ignore_patterns else None
+  """Post-order scan yielding paths not matched by system ignores or *globs*."""
+  is_ignored = make_ignore_matcher(globs=globs)
 
-  def _ignored(p: str) -> bool:
-    return p in exact or bool(ignore_re and ignore_re.search(p))
-
-  def _scan(path: str) -> Iterator[Path]:
+  def _scan(directory: Path, depth: int) -> Iterator[Path]:
+    if max_depth is not None and depth > max_depth:
+      return
     try:
-      with os.scandir(path) as it:
-        for entry in it:
-          p = entry.path
-          if _ignored(p):
+      with os.scandir(directory) as entries:
+        for entry in entries:
+          entry_path = Path(entry.path)
+          if is_ignored(entry_path):
             continue
           if entry.is_file(follow_symlinks=False) or entry.is_symlink():
-            yield Path(p)
+            yield entry_path
           elif entry.is_dir(follow_symlinks=False):
+            yield from _scan(entry_path, depth + 1)
             if include_dirs:
-              yield Path(p)
-            yield from _scan(p)
+              yield entry_path
     except (PermissionError, FileNotFoundError, NotADirectoryError):
       pass
 
-  root_str = os.fspath(root)
-  if glob.has_magic(root_str):
-    base = root_str.split("**", 1)[0].rstrip("/") or "/"
-    for match in glob.iglob(root_str, recursive=True, include_hidden=True):
-      norm = match.rstrip("/") or "/"
-      if norm == base or _ignored(norm):
-        continue
-      p = Path(norm)
-      if p.is_symlink() or p.is_file() or (include_dirs and p.is_dir()):
-        yield p
-  else:
-    yield from _scan(root_str)
+  yield from _scan(normalize_path(root), 0)

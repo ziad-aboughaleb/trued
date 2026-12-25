@@ -1,34 +1,31 @@
-# trued manifest (manifest.toml)
-# All paths must be relative to the repo root and start inside a managed
-# directory (e.g., `files/...` or `home/...`). Duplicate paths after
-# normalization are rejected.
+# trued.toml — Repository manifest for trued
+# All sections and keys are optional.
 
-# Optional tool-specific settings.
 [config]
-# Example:
-# default_user = "alice"
+# Default target user for resolving home/ paths.
+# user = "username"
 
-# Paths skipped when pulling changes into the repo (sync / save).
-# Still overwritten on disk during `apply`.
-[no_sync]
-paths = [
-  # "home/.config/Code/User/workspaceStorage",
-  # "files/etc/machine-id",
-]
+[freeze]
+# Relative paths inside files/ or home/ that trued should keep frozen
+# (no globs, no "..", no leading slash).
+# paths = [
+#   "files/etc/locale.gen",
+#   "home/.config/hypr/monitors.conf",
+# ]
 
-# Paths preserved on the system even if removed from the repo.
-[keep]
-paths = [
-  # "home/.ssh/known_hosts",
-  # "files/etc/fstab",
-]
+[ignore]
+# Custom absolute glob patterns under /etc or /usr/local to exclude from
+# scanning and deletion, layered on top of built-in system and pacman ignores.
+# paths = [
+#   "/etc/wireguard/*.conf",
+#   "/etc/cron.d/local-*",
+#   "/usr/local/share/custom-cache/*",
+# ]
 
-# Explicit POSIX file permissions (3- or 4-digit octal strings).
-# Allowed modes:
-#   Files: 0400, 0440, 0444, 0600, 0640, 0644, 0660, 0664, 0666
-#   Dirs/executables: 0700, 0750, 0755, 0770, 0775, 0777, 1777
-[mode]
-# "home/.ssh" = "0700"
+[modes]
+# Explicit octal file permissions (3- or 4-digit string) for managed paths
+# inside files/ or home/. Allowed: 0400, 0440, 0444, 0600, 0640, 0644, 0660,
+# 0664, 0666, 0700, 0750, 0755, 0770, 0775, 0777, 1777.
+# "files/etc/shadow-override" = "0600"
+# "files/usr/local/bin/my-tool" = "0755"
 # "home/.ssh/config" = "0600"
-# "home/.local/bin/my-script" = "0755"
-# "files/etc/sudoers.d/wheel" = "0440"
