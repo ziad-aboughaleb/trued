@@ -19,7 +19,7 @@ _ARM_CPU_IMPLEMENTERS: dict[str, str] = {
   "0x61": "apple",
 }
 
-_CARD_RE = re.compile(r"^card\d+$")
+_CARD_RE = re.compile(r"^card(\d+)$")
 _LAPTOP_CHASSIS_TYPES: frozenset[str] = frozenset({"8", "9", "10", "14", "30", "31", "32"})
 _DESKTOP_CHASSIS_TYPES: frozenset[str] = frozenset({"3", "4", "5", "6", "7", "15", "16", "17", "23", "24", "35"})
 
@@ -42,7 +42,8 @@ def _read_text(path: Path) -> str | None:
 
 
 def _detect_hostname() -> str:
-  return socket.gethostname()
+  raw = socket.gethostname().strip()
+  return raw.split(".", 1)[0] if raw else "unknown"
 
 
 def _detect_cpu_vendor(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
@@ -51,30 +52,37 @@ def _detect_cpu_vendor(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
     return "unknown"
 
   for line in text.splitlines():
-    if line.startswith("vendor_id"):
-      raw = line.split(":", 1)[1].strip().lower()
+    if ":" not in line:
+      continue
+    key, value = (part.strip() for part in line.split(":", 1))
+    if key == "vendor_id":
+      raw = value.lower()
       if "amd" in raw:
         return "amd"
       if "intel" in raw:
         return "intel"
       return raw
-    if line.startswith("CPU implementer"):
-      raw = line.split(":", 1)[1].strip().lower()
+    if key == "CPU implementer":
+      raw = value.lower()
       return _ARM_CPU_IMPLEMENTERS.get(raw, raw)
 
   return "unknown"
 
 
 def _detect_gpu_vendors(drm_dir: Path = Path("/sys/class/drm")) -> tuple[str, ...]:
-  vendors: list[str] = []
+  if not drm_dir.is_dir():
+    return ()
+
+  cards: list[tuple[int, Path]] = []
   try:
-    entries = sorted(drm_dir.iterdir())
+    for entry in drm_dir.iterdir():
+      if match := _CARD_RE.fullmatch(entry.name):
+        cards.append((int(match.group(1)), entry))
   except OSError:
     return ()
 
-  for card in entries:
-    if not _CARD_RE.fullmatch(card.name):
-      continue
+  vendors: list[str] = []
+  for _, card in sorted(cards):
     vendor_id = _read_text(card / "device" / "vendor")
     if not vendor_id:
       continue
@@ -89,12 +97,19 @@ def _detect_gpu_vendors(drm_dir: Path = Path("/sys/class/drm")) -> tuple[str, ..
 def _detect_is_laptop(
   chassis_file: Path = Path("/sys/class/dmi/id/chassis_type"),
   power_supply_dir: Path = Path("/sys/class/power_supply"),
+  lid_dir: Path = Path("/proc/acpi/button/lid"),
 ) -> bool:
   chassis = _read_text(chassis_file)
   if chassis in _LAPTOP_CHASSIS_TYPES:
     return True
   if chassis in _DESKTOP_CHASSIS_TYPES:
     return False
+
+  try:
+    if lid_dir.is_dir() and any(lid_dir.iterdir()):
+      return True
+  except OSError:
+    pass
 
   try:
     supplies = list(power_supply_dir.iterdir())
@@ -104,8 +119,7 @@ def _detect_is_laptop(
   for supply in supplies:
     if _read_text(supply / "type") != "Battery":
       continue
-    scope = _read_text(supply / "scope")
-    if scope == "Device":
+    if _read_text(supply / "scope") == "Device":
       continue
     if supply.name.startswith("BAT"):
       return True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pyalpm
+
 from trued.common.errors import TruedError
 
 
