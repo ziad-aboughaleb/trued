@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 
 import click
 
@@ -15,14 +16,32 @@ def _visible_len(text: str) -> int:
   return len(_ANSI_RE.sub("", text))
 
 
-def _write_dl(formatter: click.HelpFormatter, rows: list[tuple[str, str]], col_spacing: int = 2) -> None:
-  """Write a definition list aligned by visible (non-ANSI) width."""
+def _write_dl(
+  formatter: click.HelpFormatter,
+  rows: list[tuple[str, str]],
+  *,
+  term_style: str = "cyan",
+  col_spacing: int = 2,
+) -> None:
+  """Write a definition list aligned by visible width with wrapped descriptions."""
   if not rows:
     return
+
   col_width = max(_visible_len(term) for term, _ in rows) + col_spacing
+  max_def_width = max(20, formatter.width - col_width - 2)
+  indent = " " * (col_width + 2)
+
   for term, definition in rows:
+    styled_term = paint(term, term_style)
     pad = " " * max(1, col_width - _visible_len(term))
-    formatter.write(f"  {term}{pad}{definition}\n")
+    if not definition:
+      formatter.write(f"  {styled_term}\n")
+      continue
+
+    lines = textwrap.wrap(definition, width=max_def_width) or [""]
+    formatter.write(f"  {styled_term}{pad}{paint(lines[0], 'dim')}\n")
+    for line in lines[1:]:
+      formatter.write(f"{indent}{paint(line, 'dim')}\n")
 
 
 class StyledArgument(click.Argument):
@@ -38,37 +57,44 @@ class StyledCommand(click.Command):
 
   def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     pieces = self.collect_usage_pieces(ctx)
-    formatter.write(f"{paint('Usage:', 'bold')} {ctx.command_path} {' '.join(pieces)}\n")
+    usage = " ".join([ctx.command_path, *pieces])
+    formatter.write(f"{paint('Usage:', 'bold')} {usage}\n")
 
   def format_help_text(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-    if self.help:
-      formatter.write(f"\n  {paint(self.help, 'dim')}\n")
+    if not self.help:
+      return
+    wrapped = textwrap.wrap(self.help, width=max(20, formatter.width - 2))
+    formatter.write("\n")
+    for line in wrapped:
+      formatter.write(f"  {paint(line, 'dim')}\n")
 
   def format_arguments(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     args = [
-      (paint(param.make_metavar(ctx), "cyan"), paint(getattr(param, "help", ""), "dim"))
+      (param.make_metavar(ctx), getattr(param, "help", ""))
       for param in self.get_params(ctx)
       if isinstance(param, click.Argument)
     ]
     if args:
       with formatter.section(paint("Arguments", "bold")):
-        _write_dl(formatter, args)
+        _write_dl(formatter, args, term_style="cyan")
 
   def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    self.format_arguments(ctx, formatter)
     opts = [
-      (paint(rv[0], "green"), paint(rv[1], "dim"))
+      (rv[0], rv[1])
       for param in self.get_params(ctx)
       if isinstance(param, click.Option) and (rv := param.get_help_record(ctx)) is not None
     ]
     if opts:
       with formatter.section(paint("Options", "bold")):
-        _write_dl(formatter, opts)
+        _write_dl(formatter, opts, term_style="green")
 
 
 class StyledGroup(StyledCommand, click.Group):
   """Click Group that styles itself and all registered subcommands."""
 
   command_class = StyledCommand
+  group_class = type  # type: ignore[assignment]
 
   def add_command(self, cmd: click.Command, name: str | None = None) -> None:
     if type(cmd) is click.Group:
@@ -88,7 +114,7 @@ class StyledGroup(StyledCommand, click.Group):
       if cmd is None or cmd.hidden:
         continue
       help_str = cmd.get_short_help_str(limit=formatter.width)
-      commands.append((paint(subcommand, "cyan"), paint(help_str, "dim")))
+      commands.append((subcommand, help_str))
     if commands:
       with formatter.section(paint("Commands", "bold")):
-        _write_dl(formatter, commands)
+        _write_dl(formatter, commands, term_style="cyan")
