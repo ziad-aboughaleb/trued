@@ -55,6 +55,13 @@ class StyledArgument(click.Argument):
 class StyledCommand(click.Command):
   """Click Command with styled usage, help text, arguments, and options."""
 
+  def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+    self.format_usage(ctx, formatter)
+    self.format_help_text(ctx, formatter)
+    self.format_arguments(ctx, formatter)
+    self.format_options(ctx, formatter)
+    self.format_epilog(ctx, formatter)
+
   def format_usage(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     pieces = self.collect_usage_pieces(ctx)
     usage = " ".join([ctx.command_path, *pieces])
@@ -79,7 +86,6 @@ class StyledCommand(click.Command):
         _write_dl(formatter, args, term_style="cyan")
 
   def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-    self.format_arguments(ctx, formatter)
     opts = [
       (rv[0], rv[1])
       for param in self.get_params(ctx)

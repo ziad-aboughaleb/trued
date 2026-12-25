@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import click
 
-from trued.common import layout, ui
-from trued.common.errors import RepoError
+from trued.common import fs, layout, ui
+from trued.common.errors import FileError, RepoError
 from trued.core import state
-
-
-def _chown_to_sudo_user(path: Path) -> None:
-  sudo_uid = os.environ.get("SUDO_UID")
-  sudo_gid = os.environ.get("SUDO_GID")
-  if os.geteuid() != 0 or not sudo_uid or not sudo_gid:
-    return
-  os.chown(path, int(sudo_uid), int(sudo_gid))
 
 
 @click.command()
@@ -31,20 +22,22 @@ def _chown_to_sudo_user(path: Path) -> None:
 @click.pass_context
 def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
   """Initialize a new trued repository at PATH."""
-  effective_dry_run: bool = bool(dry_run or (click_ctx.obj or {}).get("dry_run", False))
-  repo_layout = layout.RepoLayout(root=path)
+  obj = click_ctx.obj or {}
+  effective_dry_run = bool(dry_run or obj.get("dry_run", False))
+  user: str = obj["user"]
+
+  repo_layout = layout.RepoLayout.from_user(root=path, user=user)
   root = repo_layout.root
-  required = (repo_layout.files_dir, repo_layout.home_dir, repo_layout.modules_dir)
 
   already_valid = False
-  if root.exists():
+  if fs.exists(root):
     if not root.is_dir():
       raise RepoError(f"Path is not a directory: {root}")
-    missing = repo_layout.missing()
+    missing = repo_layout.missing
     if not missing:
       already_valid = True
     else:
-      matched = len(required) - len(missing)
+      matched = len(repo_layout.required) - len(missing)
       if matched < 2 and any(root.iterdir()):
         raise RepoError(f"Directory is not empty: {root}")
 
@@ -56,16 +49,20 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: Path) -> None:
       ui.ok(f"Adopted existing repository at {root}")
     return
 
-  for directory in required:
+  for directory in repo_layout.required:
     ui.step("mkdir", str(directory), dry_run=effective_dry_run)
     if not effective_dry_run:
       try:
         directory.mkdir(parents=True, exist_ok=True)
-        _chown_to_sudo_user(directory)
-      except OSError as exc:
+        fs.set_metadata(directory, owner=user, group=user)
+      except (OSError, FileError) as exc:
         raise RepoError(f"Failed to create directory {directory}: {exc}") from exc
+
   if not effective_dry_run:
-    _chown_to_sudo_user(root)
+    try:
+      fs.set_metadata(root, owner=user, group=user)
+    except FileError as exc:
+      raise RepoError(f"Failed to set ownership on {root}: {exc}") from exc
 
   if effective_dry_run:
     ui.step("save", str(state.STATE_FILE), dry_run=True)
