@@ -196,11 +196,12 @@ def scan(
   root: Path = Path("/"),
   *,
   globs: Sequence[str] | None = None,
+  apply_ignores: bool = True,
   include_dirs: bool = True,
   max_depth: int | None = None,
 ) -> Iterator[Path]:
   """Post-order scan yielding paths not matched by system ignores or *globs*."""
-  is_ignored = make_ignore_matcher(globs=globs)
+  is_ignored = make_ignore_matcher(globs=globs) if apply_ignores else None
 
   def _scan(directory: Path, depth: int) -> Iterator[Path]:
     if max_depth is not None and depth > max_depth:
@@ -209,7 +210,7 @@ def scan(
       with os.scandir(directory) as entries:
         for entry in entries:
           entry_path = Path(entry.path)
-          if is_ignored(entry_path):
+          if is_ignored and is_ignored(entry_path):
             continue
           if entry.is_file(follow_symlinks=False) or entry.is_symlink():
             yield entry_path

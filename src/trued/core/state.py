@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from trued import __app_name__
-from trued.common import layout
+from trued.common import fs
 from trued.common.errors import RepoError, StateError
+from trued.common.layout import RepoLayout
 
 STATE_DIR = Path("/var/lib") / __app_name__
 STATE_FILE = STATE_DIR / "state.json"
@@ -19,9 +21,9 @@ STATE_FILE = STATE_DIR / "state.json"
 @dataclass(frozen=True)
 class RepoState:
   repo_path: Path
-  files: set[str]
-  home: set[str]
-  drift: set[str]
+  files: set[Path]
+  home: set[Path]
+  drift: set[Path]
 
 
 def _read_state() -> dict[str, object]:
@@ -57,34 +59,40 @@ def _write_state(data: dict[str, object]) -> None:
     raise StateError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
 
 
-def _read_str_set(data: dict[str, object], key: str) -> set[str]:
+def _read_path_set(data: dict[str, object], key: str) -> set[Path]:
   raw = data.get(key, [])
   if not isinstance(raw, list):
     return set()
-  return {item for item in raw if isinstance(item, str)}
+  return {Path(item) for item in raw if isinstance(item, str)}
 
 
-def _scan_declared(layout: layout.RepoLayout, source_dir: Path) -> set[str]:
+def _scan_declared(
+  repo_layout: RepoLayout,
+  source_dir: Path,
+  *,
+  globs: Sequence[str] | None = None,
+) -> set[Path]:
   if not source_dir.is_dir():
     return set()
-  return {layout.repo_to_system(entry)[0].as_posix() for entry in layout.fast_scan(source_dir)}
+  return {
+    repo_layout.to_system_path(entry)
+    for entry in fs.scan(source_dir, globs=globs, apply_ignores=False, include_dirs=False)
+  }
 
 
-def _exists(path_str: str) -> bool:
-  p = Path(path_str)
-  return p.exists() or p.is_symlink()
+def _exists(path: Path) -> bool:
+  return path.exists() or path.is_symlink()
 
 
-def save_state(layout: layout.RepoLayout) -> Path:
-  """Persist resolved repo root path and initialize default tracking keys in STATE_FILE."""
-  resolved = layout.root.expanduser().resolve()
+def save_state(repo_layout: RepoLayout) -> Path:
+  """Persist repo root path and initialize default tracking keys in STATE_FILE."""
   data = _read_state()
-  data["repo_path"] = str(resolved)
+  data["repo_path"] = repo_layout.root.as_posix()
   data.setdefault("files", [])
   data.setdefault("home", [])
   data.setdefault("drift", [])
   _write_state(data)
-  return resolved
+  return repo_layout.root
 
 
 def load_state() -> RepoState:
@@ -92,37 +100,40 @@ def load_state() -> RepoState:
   data = _read_state()
   saved = data.get("repo_path")
   if not isinstance(saved, str) or not saved.strip():
-    raise RepoError("Repository not initialized")
+    raise StateError("Repository not initialized")
   return RepoState(
     repo_path=Path(saved.strip()),
-    files=_read_str_set(data, "files"),
-    home=_read_str_set(data, "home"),
-    drift=_read_str_set(data, "drift"),
+    files=_read_path_set(data, "files"),
+    home=_read_path_set(data, "home"),
+    drift=_read_path_set(data, "drift"),
   )
 
 
-def sync_state(layout: layout.RepoLayout) -> dict[str, set[str]]:
+def sync_state(
+  repo_layout: RepoLayout,
+  *,
+  globs: Sequence[str] | None = None,
+) -> dict[str, set[Path]]:
   """Update managed files and move entries removed from repo (but still on disk) to drift."""
-  if not layout.files_dir.is_dir():
-    raise RepoError(f"Missing files directory: {layout.files_dir}")
+  if not repo_layout.files_dir.is_dir():
+    raise RepoError(f"Missing files directory: {repo_layout.files_dir}")
 
-  declared_files = _scan_declared(layout, layout.files_dir)
-  declared_home = _scan_declared(layout, layout.home_dir)
+  declared_files = _scan_declared(repo_layout, repo_layout.files_dir, globs=globs)
+  declared_home = _scan_declared(repo_layout, repo_layout.home_dir, globs=globs)
   all_declared = declared_files | declared_home
 
   data = _read_state()
-  current_files = _read_str_set(data, "files")
-  current_home = _read_str_set(data, "home")
-  current_drift = _read_str_set(data, "drift")
+  current_files = _read_path_set(data, "files")
+  current_home = _read_path_set(data, "home")
+  current_drift = _read_path_set(data, "drift")
 
-  # Previously tracked paths no longer in the repo, but still present on disk
   removed_from_repo = (current_files | current_home | current_drift) - all_declared
   updated_drift = {p for p in removed_from_repo if _exists(p)}
 
   if declared_files != current_files or declared_home != current_home or updated_drift != current_drift:
-    data["files"] = sorted(declared_files)
-    data["home"] = sorted(declared_home)
-    data["drift"] = sorted(updated_drift)
+    data["files"] = sorted(p.as_posix() for p in declared_files)
+    data["home"] = sorted(p.as_posix() for p in declared_home)
+    data["drift"] = sorted(p.as_posix() for p in updated_drift)
     _write_state(data)
 
   return {"files": declared_files, "home": declared_home, "drift": updated_drift}
