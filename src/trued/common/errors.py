@@ -35,3 +35,7 @@ class FileError(TruedError):
 
 class CommandError(TruedError):
   """External command failed (pacman, AUR helper, systemctl, etc.)."""
+
+
+class ManifestError(TruedError):
+  """Raised when loading or validating trued.toml fails."""

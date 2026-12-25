@@ -8,6 +8,7 @@ import os
 import pwd
 import shutil
 import stat
+import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,6 +74,42 @@ def read(path: Path) -> PathInfo:
       sha256=hash_file(target),
     )
   raise FileError(f"Unsupported file type at {target}")
+
+
+def read_text(path: Path) -> str:
+  """Read UTF-8 text from a regular file without following symlinks."""
+  target = normalize_path(path)
+  try:
+    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8") as file:
+      if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+        raise FileError(f"Not a regular file: {target}")
+      return file.read()
+  except (OSError, UnicodeDecodeError) as exc:
+    raise FileError(f"Failed to read {target}: {exc}") from exc
+
+
+def write_text(path: Path, content: str, *, mode: int = 0o644) -> None:
+  """Atomically write UTF-8 text to *path* using a temp file and os.replace."""
+  target = normalize_path(path)
+  tmp_path: Path | None = None
+  try:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+      mode="w",
+      encoding="utf-8",
+      dir=target.parent,
+      prefix=f".{target.stem}.",
+      suffix=".tmp",
+      delete=False,
+    ) as tmp:
+      tmp_path = Path(tmp.name)
+      tmp.write(content)
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, target)
+  except OSError as exc:
+    if tmp_path is not None:
+      tmp_path.unlink(missing_ok=True)
+    raise FileError(f"Failed to write {target}: {exc}") from exc
 
 
 def copy(src: Path, dst: Path, *, chunk_size: int = 65536) -> None:
@@ -190,6 +227,12 @@ def diff(src: Path, dst: Path) -> bool:
   if stat.S_ISREG(src_stat.st_mode):
     return src_stat.st_size == dst_stat.st_size and hash_file(src_path) == hash_file(dst_path)
   return stat.S_ISDIR(src_stat.st_mode)
+
+
+def exists(path: Path) -> bool:
+  """Return True if *path* exists on disk (including broken symlinks)."""
+  target = normalize_path(path)
+  return target.exists() or target.is_symlink()
 
 
 def scan(

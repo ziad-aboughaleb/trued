@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from trued import __app_name__
 from trued.common import fs
-from trued.common.errors import RepoError, StateError
+from trued.common.errors import FileError, RepoError, StateError
 from trued.common.layout import RepoLayout
 
 STATE_DIR = Path("/var/lib") / __app_name__
@@ -38,32 +36,23 @@ def _read_state() -> dict[str, object]:
   return data
 
 
-def _write_state(data: dict[str, object]) -> None:
-  tmp_path: Path | None = None
+def _read_state() -> dict[str, object]:
+  if not fs.exists(STATE_FILE):
+    return {}
   try:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-      mode="w",
-      encoding="utf-8",
-      dir=STATE_DIR,
-      prefix=f".{STATE_FILE.stem}.",
-      suffix=".tmp",
-      delete=False,
-    ) as tmp:
-      tmp_path = Path(tmp.name)
-      tmp.write(json.dumps(data, indent=2) + "\n")
-    os.replace(tmp_path, STATE_FILE)
-  except OSError as exc:
-    if tmp_path is not None:
-      tmp_path.unlink(missing_ok=True)
+    data = json.loads(fs.read_text(STATE_FILE))
+  except (FileError, json.JSONDecodeError) as exc:
+    raise StateError(f"Failed to read state file {STATE_FILE}: {exc}") from exc
+  if not isinstance(data, dict):
+    raise StateError(f"Invalid state file format in {STATE_FILE}")
+  return data
+
+
+def _write_state(data: dict[str, object]) -> None:
+  try:
+    fs.write_text(STATE_FILE, json.dumps(data, indent=2) + "\n")
+  except FileError as exc:
     raise StateError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
-
-
-def _read_path_set(data: dict[str, object], key: str) -> set[Path]:
-  raw = data.get(key, [])
-  if not isinstance(raw, list):
-    return set()
-  return {Path(item) for item in raw if isinstance(item, str)}
 
 
 def _scan_declared(
