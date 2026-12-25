@@ -9,6 +9,26 @@ class TruedError(Exception):
   exit_code: int = 1
 
 
+class CommandError(TruedError):
+  """External command failed (pacman, AUR helper, systemctl, etc.)."""
+
+
+class FileError(TruedError):
+  """Filesystem operation failed (inspect, copy, metadata, or delete)."""
+
+
+class ManifestError(TruedError):
+  """Raised when loading or validating trued.toml fails."""
+
+
+class ModuleError(TruedError):
+  """Raised when loading or executing user modules fails."""
+
+
+class PathError(TruedError):
+  """Path failed validation, normalization, traversal, or protection checks."""
+
+
 class PrivilegeError(TruedError):
   """Command requires root privileges."""
 
@@ -19,23 +39,3 @@ class RepoError(TruedError):
 
 class StateError(TruedError):
   """Failure reading or writing /var/lib/trued."""
-
-
-class ConfigError(TruedError):
-  """Manifest or user module failed to load, parse, or validate."""
-
-
-class PathError(TruedError):
-  """Path failed validation, normalization, traversal, or protection checks."""
-
-
-class FileError(TruedError):
-  """Filesystem operation failed (inspect, copy, metadata, or delete)."""
-
-
-class CommandError(TruedError):
-  """External command failed (pacman, AUR helper, systemctl, etc.)."""
-
-
-class ManifestError(TruedError):
-  """Raised when loading or validating trued.toml fails."""

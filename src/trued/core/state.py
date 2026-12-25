@@ -25,18 +25,6 @@ class RepoState:
 
 
 def _read_state() -> dict[str, object]:
-  if not STATE_FILE.is_file():
-    return {}
-  try:
-    data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-  except (OSError, json.JSONDecodeError) as exc:
-    raise StateError(f"Failed to read state file {STATE_FILE}: {exc}") from exc
-  if not isinstance(data, dict):
-    raise StateError(f"Invalid state file format in {STATE_FILE}")
-  return data
-
-
-def _read_state() -> dict[str, object]:
   if not fs.exists(STATE_FILE):
     return {}
   try:
@@ -55,6 +43,13 @@ def _write_state(data: dict[str, object]) -> None:
     raise StateError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
 
 
+def _read_path_set(data: dict[str, object], key: str) -> set[Path]:
+  raw = data.get(key, [])
+  if not isinstance(raw, list):
+    return set()
+  return {Path(item) for item in raw if isinstance(item, str)}
+
+
 def _scan_declared(
   repo_layout: RepoLayout,
   source_dir: Path,
@@ -67,10 +62,6 @@ def _scan_declared(
     repo_layout.to_system_path(entry)
     for entry in fs.scan(source_dir, globs=globs, apply_ignores=False, include_dirs=False)
   }
-
-
-def _exists(path: Path) -> bool:
-  return path.exists() or path.is_symlink()
 
 
 def save_state(repo_layout: RepoLayout) -> Path:
@@ -117,7 +108,7 @@ def sync_state(
   current_drift = _read_path_set(data, "drift")
 
   removed_from_repo = (current_files | current_home | current_drift) - all_declared
-  updated_drift = {p for p in removed_from_repo if _exists(p)}
+  updated_drift = {p for p in removed_from_repo if fs.exists(p)}
 
   if declared_files != current_files or declared_home != current_home or updated_drift != current_drift:
     data["files"] = sorted(p.as_posix() for p in declared_files)

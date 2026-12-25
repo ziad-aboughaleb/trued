@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
-import builtins
 import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import trued
-from trued.common import layout
+from trued.common import fs, layout
 from trued.common.errors import ModuleError, RepoError
 from trued.common.system import SystemFacts
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+  app_name: str
+  version: str
+  repo_root: Path
+  user: str
+  hostname: str
+  cpu_vendor: str
+  gpu_vendors: tuple[str, ...]
+  is_laptop: bool
 
 
 @dataclass(slots=True)
@@ -25,34 +36,13 @@ class ModuleConfig:
   post_hooks: list[str] = field(default_factory=list)
 
 
-def _blocked_import(name: str, *args: Any, **kwargs: Any) -> Any:
-  raise ModuleError(f"Imports are not allowed in modules (attempted to import '{name}')")
-
-
-def _build_globals(layout: layout.RepoLayout, facts: SystemFacts) -> dict[str, Any]:
-  safe_builtins = dict(vars(builtins))
-  safe_builtins["__import__"] = _blocked_import
-  return {
-    "__builtins__": safe_builtins,
-    "__app_name__": trued.__app_name__,
-    "__version__": trued.__version__,
-    "__repo_root__": layout.root,
-    "__user__": layout.user,
-    "__hostname__": facts.hostname,
-    "__cpu_vendor__": facts.cpu_vendor,
-    "__gpu_vendors__": facts.gpu_vendors,
-    "__is_laptop__": facts.is_laptop,
-  }
-
-
-def _execute_module(path: Path, rel: Path, injected: dict[str, Any]) -> Any:
+def _execute_module(path: Path, rel: Path) -> Any:
   mod_name = "trued_user_module_" + "_".join(rel.with_suffix("").parts)
   spec = importlib.util.spec_from_file_location(mod_name, path)
   if spec is None or spec.loader is None:
     raise ModuleError(f"Cannot load module: {rel}")
 
   module = importlib.util.module_from_spec(spec)
-  module.__dict__.update(injected)
   try:
     spec.loader.exec_module(module)
   except ModuleError:
@@ -71,21 +61,31 @@ def _str_list(rel: Path, key: str, value: Any) -> list[str]:
   return items
 
 
-def load_modules(layout: layout.RepoLayout, facts: SystemFacts) -> ModuleConfig:
-  """Execute all modules in modules_dir and return a combined ModuleConfig."""
-  modules_dir = layout.modules_dir
+def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleConfig:
+  modules_dir = repo_layout.modules_dir
   if not modules_dir.is_dir():
     raise RepoError(f"Missing modules directory: {modules_dir}")
 
-  config = ModuleConfig()
-  injected = _build_globals(layout, facts)
+  ctx = Context(
+    app_name=trued.__app_name__,
+    version=trued.__version__,
+    repo_root=repo_layout.root,
+    user=repo_layout.user,
+    hostname=facts.hostname,
+    cpu_vendor=facts.cpu_vendor,
+    gpu_vendors=facts.gpu_vendors,
+    is_laptop=facts.is_laptop,
+  )
 
-  for module_path in sorted(layout.fast_scan(modules_dir)):
+  config = ModuleConfig()
+  for module_path in sorted(fs.scan(modules_dir, apply_ignores=False, include_dirs=False)):
     rel = module_path.relative_to(modules_dir)
     if module_path.suffix != ".py" or any(p.startswith("_") for p in rel.parts) or not module_path.is_file():
       continue
 
-    mod = _execute_module(module_path, rel, injected)
+    mod = _execute_module(module_path, rel)
+    if callable(fn := getattr(mod, "configure", None)):
+      fn(ctx)
 
     if (v := getattr(mod, "PACKAGES", None)) is not None:
       config.packages.extend(_str_list(rel, "PACKAGES", v))

@@ -8,6 +8,9 @@ try:
   __description__ = _meta.get("Description")
   __version__ = _meta["Version"]
 except PackageNotFoundError:
+  __description__ = None
   __version__ = "0.0.0.dev0"
 
-__all__ = ["__app_name__", "__description__", "__version__"]
+from trued.core.modules import Context
+
+__all__ = ["Context", "__app_name__", "__description__", "__version__"]
