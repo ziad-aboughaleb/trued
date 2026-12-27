@@ -9,6 +9,10 @@ class TruedError(Exception):
   exit_code: int = 1
 
 
+class RepoError(TruedError):
+  """Unclassified repo errors"""
+
+
 class CommandError(TruedError):
   """External command failed (pacman, AUR helper, systemctl, etc.)."""
 
@@ -31,10 +35,6 @@ class PathError(TruedError):
 
 class PrivilegeError(TruedError):
   """Command requires root privileges."""
-
-
-class RepoError(TruedError):
-  """Repository is uninitialized, missing required dirs, or pointer is broken."""
 
 
 class StateError(TruedError):

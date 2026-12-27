@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import click
+
 from trued import __app_name__, __version__
 from trued.commands.init import init_cmd
 from trued.common import fs, layout, manifest, ui

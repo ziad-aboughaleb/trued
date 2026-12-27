@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 from dataclasses import dataclass
-from pathlib import Path
 
 _PCI_GPU_VENDORS: dict[str, str] = {
   "0x10de": "nvidia",
@@ -29,14 +29,16 @@ class SystemFacts:
   """Immutable snapshot of host metadata and hardware attributes."""
 
   hostname: str
+  machine_id: str
   cpu_vendor: str
   gpu_vendors: tuple[str, ...]
   is_laptop: bool
 
 
-def _read_text(path: Path) -> str | None:
+def _read_text(path: str) -> str | None:
   try:
-    return path.read_text(encoding="utf-8").strip()
+    with open(path, encoding="utf-8") as f:
+      return f.read().strip()
   except (OSError, UnicodeDecodeError):
     return None
 
@@ -46,7 +48,16 @@ def _detect_hostname() -> str:
   return raw.split(".", 1)[0] if raw else "unknown"
 
 
-def _detect_cpu_vendor(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
+def _detect_machine_id(
+  paths: tuple[str, ...] = ("/etc/machine-id", "/var/lib/dbus/machine-id"),
+) -> str:
+  for path in paths:
+    if value := _read_text(path):
+      return value
+  return "unknown"
+
+
+def _detect_cpu_vendor(cpuinfo: str = "/proc/cpuinfo") -> str:
   text = _read_text(cpuinfo)
   if not text:
     return "unknown"
@@ -69,21 +80,22 @@ def _detect_cpu_vendor(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
   return "unknown"
 
 
-def _detect_gpu_vendors(drm_dir: Path = Path("/sys/class/drm")) -> tuple[str, ...]:
-  if not drm_dir.is_dir():
+def _detect_gpu_vendors(drm_dir: str = "/sys/class/drm") -> tuple[str, ...]:
+  if not os.path.isdir(drm_dir):
     return ()
 
-  cards: list[tuple[int, Path]] = []
+  cards: list[tuple[int, str]] = []
   try:
-    for entry in drm_dir.iterdir():
-      if match := _CARD_RE.fullmatch(entry.name):
-        cards.append((int(match.group(1)), entry))
+    with os.scandir(drm_dir) as it:
+      for entry in it:
+        if match := _CARD_RE.fullmatch(entry.name):
+          cards.append((int(match.group(1)), entry.path))
   except OSError:
     return ()
 
   vendors: list[str] = []
   for _, card in sorted(cards):
-    vendor_id = _read_text(card / "device" / "vendor")
+    vendor_id = _read_text(os.path.join(card, "device", "vendor"))
     if not vendor_id:
       continue
     key = vendor_id.lower()
@@ -95,9 +107,9 @@ def _detect_gpu_vendors(drm_dir: Path = Path("/sys/class/drm")) -> tuple[str, ..
 
 
 def _detect_is_laptop(
-  chassis_file: Path = Path("/sys/class/dmi/id/chassis_type"),
-  power_supply_dir: Path = Path("/sys/class/power_supply"),
-  lid_dir: Path = Path("/proc/acpi/button/lid"),
+  chassis_file: str = "/sys/class/dmi/id/chassis_type",
+  power_supply_dir: str = "/sys/class/power_supply",
+  lid_dir: str = "/proc/acpi/button/lid",
 ) -> bool:
   chassis = _read_text(chassis_file)
   if chassis in _LAPTOP_CHASSIS_TYPES:
@@ -106,22 +118,25 @@ def _detect_is_laptop(
     return False
 
   try:
-    if lid_dir.is_dir() and any(lid_dir.iterdir()):
-      return True
+    if os.path.isdir(lid_dir):
+      with os.scandir(lid_dir) as it:
+        if any(it):
+          return True
   except OSError:
     pass
 
   try:
-    supplies = list(power_supply_dir.iterdir())
+    with os.scandir(power_supply_dir) as it:
+      supplies = [(entry.name, entry.path) for entry in it]
   except OSError:
     return False
 
-  for supply in supplies:
-    if _read_text(supply / "type") != "Battery":
+  for name, path in supplies:
+    if _read_text(os.path.join(path, "type")) != "Battery":
       continue
-    if _read_text(supply / "scope") == "Device":
+    if _read_text(os.path.join(path, "scope")) == "Device":
       continue
-    if supply.name.startswith("BAT"):
+    if name.startswith("BAT"):
       return True
 
   return False
@@ -131,6 +146,7 @@ def detect_facts() -> SystemFacts:
   """Probe the current Linux host and return a frozen SystemFacts instance."""
   return SystemFacts(
     hostname=_detect_hostname(),
+    machine_id=_detect_machine_id(),
     cpu_vendor=_detect_cpu_vendor(),
     gpu_vendors=_detect_gpu_vendors(),
     is_laptop=_detect_is_laptop(),
