@@ -1,3 +1,5 @@
+"""Evaluates filesystem drift by traversing directory trees."""
+
 import os
 import re
 from collections.abc import Sequence

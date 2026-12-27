@@ -7,14 +7,14 @@ import pwd
 import shlex
 import subprocess
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from trued.common import ui
 from trued.common.errors import CommandError
 
+T = TypeVar("T")
 _LOG_LOCK = threading.Lock()
 
 
@@ -39,7 +39,7 @@ def run(
   dry_run: bool = False,
   capture: bool = False,
   check: bool = True,
-  cwd: Path | None = None,
+  cwd: str | None = None,
   env: Mapping[str, str] | None = None,
   timeout: float | None = None,
   user: str | None = None,
@@ -98,20 +98,19 @@ def run(
 
 
 def run_many(
-  cmds: Sequence[Sequence[str]],
+  tasks: Sequence[Callable[[], T]],
   *,
   max_workers: int | None = None,
-  **kwargs: Any,
-) -> list[subprocess.CompletedProcess[str]]:
-  """Execute multiple commands concurrently, preserving input order."""
-  if not cmds:
+) -> list[T]:
+  """Execute multiple zero-arg callables concurrently, preserving input order."""
+  if not tasks:
     return []
   if max_workers is not None and max_workers < 1:
     raise CommandError(f"max_workers must be >= 1, got {max_workers}")
 
-  results: list[subprocess.CompletedProcess[str] | None] = [None] * len(cmds)
+  results: list[T | None] = [None] * len(tasks)
   with ThreadPoolExecutor(max_workers=max_workers) as pool:
-    future_to_idx = {pool.submit(run, cmd, **kwargs): i for i, cmd in enumerate(cmds)}
+    future_to_idx = {pool.submit(task): i for i, task in enumerate(tasks)}
     for future in as_completed(future_to_idx):
       idx = future_to_idx[future]
       try:
@@ -121,4 +120,4 @@ def run_many(
           f.cancel()
         raise
 
-  return [r for r in results if r is not None]
+  return cast(list[T], results)

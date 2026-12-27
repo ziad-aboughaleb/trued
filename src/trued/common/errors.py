@@ -9,33 +9,17 @@ class TruedError(Exception):
   exit_code: int = 1
 
 
-class RepoError(TruedError):
-  """Unclassified repo errors"""
-
-
-class CommandError(TruedError):
-  """External command failed (pacman, AUR helper, systemctl, etc.)."""
-
-
-class FileError(TruedError):
-  """Filesystem operation failed (inspect, copy, metadata, or delete)."""
-
-
-class ManifestError(TruedError):
-  """Raised when loading or validating trued.toml fails."""
-
-
-class ModuleError(TruedError):
-  """Raised when loading or executing user modules fails."""
+class ConfigError(TruedError):
+  """Invalid repository layout, trued.toml manifest, or user module."""
 
 
 class PathError(TruedError):
   """Path failed validation, normalization, traversal, or protection checks."""
 
 
-class PrivilegeError(TruedError):
-  """Command requires root privileges."""
+class CommandError(TruedError):
+  """External command failed (pacman, AUR helper, systemctl, etc.)."""
 
 
-class StateError(TruedError):
-  """Failure reading or writing /var/lib/trued."""
+class SystemIOError(TruedError):
+  """Filesystem, state (/var/lib/trued), or privilege failure."""
