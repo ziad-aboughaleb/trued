@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Iterable
 
 import pyalpm
+
 from trued.lib import runner
 from trued.lib.errors import CommandError
 
