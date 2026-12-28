@@ -68,21 +68,21 @@ sudo trued cleanup
 
 Global flags (available before the subcommand):
 
-| Flag | Description |
-| :--- | :--- |
+| Flag                | Description                                                                    |
+| :------------------ | :----------------------------------------------------------------------------- |
 | `-u, --user <name>` | Override target non-root user (precedence: flag > `trued.toml` > `SUDO_USER`). |
-| `-v, --version` | Show version and exit. |
-| `-h, --help` | Show help message and exit. |
+| `-v, --version`     | Show version and exit.                                                         |
+| `-h, --help`        | Show help message and exit.                                                    |
 
 Subcommands:
 
-| Command | Flags | Behavior |
-| :--- | :--- | :--- |
-| `init <PATH>` | `-d, --dry-run` | Create `files/`, `home/`, `modules/`, and `trued.toml`, or adopt a valid existing repo. |
-| `apply` | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files/modes/ownership, install/remove packages, enable/disable units, and run hooks. |
-| `save` | `-d, --dry-run`, `-m, --mode`, `-u, --unsorted` | Copy modified managed files from system to repo; optionally update `[modes]` or write `modules/99-unsorted.py`. |
-| `pull <PATH>` | `-d, --dry-run`, `-f, --freeze`, `-m, --mode` | Copy a system file into `files/` or `home/` and optionally add it to `[freeze]` or `[modes]`. |
-| `cleanup` | `-d, --dry-run`, `-y, --yes` | Restore pacman-owned drift from cached/downloaded archives, warn on unmanaged state paths, and delete remaining drift. |
+| Command       | Flags                                                    | Behavior                                                                                                               |
+| :------------ | :------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| `init <PATH>` | `-d, --dry-run`                                          | Create `files/`, `home/`, `modules/`, and `trued.toml`, or adopt a valid existing repo.                                |
+| `apply`       | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files/modes/ownership, install/remove packages, enable/disable units, and run hooks.                              |
+| `save`        | `-d, --dry-run`, `-m, --mode`, `-u, --unsorted`          | Copy modified managed files from system to repo; optionally update `[modes]` or write `modules/99-unsorted.py`.        |
+| `pull <PATH>` | `-d, --dry-run`, `-f, --freeze`, `-m, --mode`            | Copy a system file into `files/` or `home/` and optionally add it to `[freeze]` or `[modes]`.                          |
+| `cleanup`     | `-d, --dry-run`, `-y, --yes`                             | Restore pacman-owned drift from cached/downloaded archives, warn on unmanaged state paths, and delete remaining drift. |
 
 See [`docs/BEHAVIOR.md`](docs/BEHAVIOR.md) for exact runtime rules, confirmation flow, and edge cases.
 
@@ -92,12 +92,12 @@ See [`docs/BEHAVIOR.md`](docs/BEHAVIOR.md) for exact runtime rules, confirmation
 
 All sections are optional. Paths in `[freeze]` and `[modes]` must be repo-relative, start with `files/` or `home/`, and contain no globs (`*`, `?`, `[]`) or `..`.
 
-| Section | Key | Format / Rules |
-| :--- | :--- | :--- |
-| `[config]` | `default_user` | Non-root username string (overrides `SUDO_USER`; overridden by `-u/--user`). |
-| `[freeze]` | `paths` | List of repo-relative paths skipped by `trued save`. |
-| `[modes]` | `<path>` | Explicit 3- or 4-digit octal string (`0400`, `0440`, `0444`, `0600`, `0640`, `0644`, `0660`, `0664`, `0666`, `0700`, `0750`, `0755`, `0770`, `0775`, `0777`, `1777`). |
-| `[ignore]` | `paths` | Absolute `fnmatch` glob patterns excluded from drift detection (no `..`, no duplicates). |
+| Section    | Key            | Format / Rules                                                                                                                                                        |
+| :--------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[config]` | `default_user` | Non-root username string (overrides `SUDO_USER`; overridden by `-u/--user`).                                                                                          |
+| `[freeze]` | `paths`        | List of repo-relative paths skipped by `trued save`.                                                                                                                  |
+| `[modes]`  | `<path>`       | Explicit 3- or 4-digit octal string (`0400`, `0440`, `0444`, `0600`, `0640`, `0644`, `0660`, `0664`, `0666`, `0700`, `0750`, `0755`, `0770`, `0775`, `0777`, `1777`). |
+| `[ignore]` | `paths`        | Absolute `fnmatch` glob patterns excluded from drift detection (no `..`, no duplicates).                                                                              |
 
 ### User Modules (`modules/*.py`)
 

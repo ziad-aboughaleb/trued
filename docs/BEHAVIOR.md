@@ -24,11 +24,13 @@ Required directories: `files/`, `home/`, and `modules/`.
 ## Command Semantics
 
 ### `init <PATH>`
+
 - If `PATH` already contains `files/`, `home/`, `modules/`, and `trued.toml`, `init` adopts it by writing `/var/lib/trued/state.json`.
 - If `PATH` is non-empty and matches fewer than 2 required directories, `init` fails with `ConfigError`.
 - Otherwise creates required directories, writes the default `trued.toml` if missing, sets ownership to `<user>:<user>`, and saves state.
 
 ### `apply`
+
 - **File diffing:** Compares all regular files and symlinks in `files/` and `home/` against their system targets. Missing targets, symlinks on the system side, or differing file bytes are queued for sync.
 - **File copy:** Uses temp file + `os.fchmod()` (preserving source mode) + `os.replace()`. Existing symlinks at the system target are unlinked first. Explicit `[modes]` overrides are applied after copy.
 - **Change hooks:**
@@ -52,6 +54,7 @@ Required directories: `files/`, `home/`, and `modules/`.
 - **Failure isolation:** Hook failures (`CommandError`) are logged via `ui.error()` and do not abort remaining hooks or `state.sync_state()`.
 
 ### `save`
+
 - Iterates managed files/symlinks in `files/` and `home/`.
 - Skips missing system paths and broken symlinks with a warning.
 - Frozen paths (`[freeze].paths`) are never overwritten in the repo, though mode warnings still run.
@@ -59,12 +62,14 @@ Required directories: `files/`, `home/`, and `modules/`.
 - `--unsorted` / `-u` writes unmanaged packages (preserving `aur:` prefixes) and unmanaged system/user units into `modules/99-unsorted.py`.
 
 ### `pull <PATH>`
+
 - Fails if `PATH` does not exist or is a broken symlink.
 - Copies with `preserve_symlinks=False` (dereferences symlinks) and chowns the repo copy to `<user>:<user>`.
 - Warns if the file has a non-default mode (`!= 0644` for files, `!= 0755` for dirs) and is not in `[modes]` unless `--mode` is passed.
 - `--freeze` / `-f` inserts the repo-relative path into `[freeze].paths` while preserving comments.
 
 ### `cleanup`
+
 - **Live drift:** Scans `/` excluding runtime dirs (`/usr/share/mime`, `/root`, `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, `/var`, `/mnt`, `/srv`, `/media`, `/.snapshots`), the repo root, and `/home`. Subtracts pacman-owned files, built-in system/boot/TLS/cache exclusions, repo-managed files, and `[ignore].paths`.
 - **State drift:** Checks paths recorded in `state.drift` (including `/home` paths):
   - If owned by a pacman package → queued for **restore** from `/var/cache/pacman/pkg/` (or downloaded with `pacman -Sw --noconfirm` if missing).
