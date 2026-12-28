@@ -72,8 +72,8 @@ def list_missing(declared: Iterable[str]) -> tuple[list[str], list[str]]:
 
 
 def list_extra(declared: Iterable[str]) -> list[str]:
-  """Return sorted package names (without `aur:` prefix) installed explicitly but not declared."""
-  return sorted(pkg.removeprefix("aur:") for pkg in list_installed() - set(declared))
+  """Return sorted package names installed explicitly but not declared, preserving `aur:` prefix."""
+  return sorted(list_installed() - set(declared))
 
 
 def _require_aur_tools() -> None:
