@@ -28,10 +28,12 @@ source=()
 sha256sums=()
 
 build() {
+  rm -rf "$srcdir/dist"
   python -m build --wheel --no-isolation -o "$srcdir/dist" "$startdir"
 }
 
 check() {
+  rm -rf "$srcdir/test-env"
   python -m installer --destdir="$srcdir/test-env" "$srcdir"/dist/*.whl
   local site_packages
   site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
