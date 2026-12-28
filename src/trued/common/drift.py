@@ -12,6 +12,7 @@ from trued.common.fs import get_system_tree
 from trued.common.layout import RepoLayout
 
 RUNTIME_DIRS = (
+  "/usr/share/mime",
   "/root",
   "/proc",
   "/sys",
@@ -109,12 +110,7 @@ def get_user_managed(system_tree: set[str], user_patterns: Sequence[str]) -> set
   if not user_patterns:
     return set()
 
-  regexes: list[str] = []
-  for pattern in user_patterns:
-    pattern = os.path.expanduser(pattern.strip().rstrip("/"))
-    regexes.append(translate(pattern))
-    regexes.append(translate(pattern + "/*"))
-
+  regexes = [translate(os.path.expanduser(pattern.strip().rstrip("/"))) for pattern in user_patterns]
   compiled_regex = re.compile("|".join(regexes))
 
   paths = {path for path in system_tree if compiled_regex.match(path)}

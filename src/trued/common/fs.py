@@ -86,6 +86,8 @@ def copy(
   open_flags = os.O_RDONLY | (os.O_NOFOLLOW if preserve_symlinks else 0)
 
   def _copy_file(src_file_path: str, dst_file_path: str) -> None:
+    if os.path.exists(dst_file_path) and os.path.samefile(src_file_path, dst_file_path):
+      return
     with os.fdopen(os.open(src_file_path, open_flags), "rb") as src_file:
       if os.path.islink(dst_file_path):
         os.unlink(dst_file_path)
@@ -102,6 +104,8 @@ def copy(
     raise SystemIOError(f"Source does not exist: {src_path}") from exc
 
   try:
+    if os.path.lexists(dst_path) and os.path.samefile(src_path, dst_path):
+      return
     os.makedirs(os.path.dirname(dst_path), exist_ok=True)
     if stat.S_ISLNK(src_stat.st_mode):
       if os.path.lexists(dst_path):
@@ -141,6 +145,29 @@ def set_metadata(
       os.chmod(target, mode)
   except (KeyError, OSError) as exc:
     raise SystemIOError(f"Failed to set metadata on {target}: {exc}") from exc
+
+
+def files_equal(path_a: str, path_b: str, *, chunk_size: int = 65536) -> bool:
+  """Return True if two regular files refer to the same file or have identical bytes."""
+  a = normalize_path(path_a)
+  b = normalize_path(path_b)
+  try:
+    if os.path.samefile(a, b):
+      return True
+    st_a = os.stat(a)
+    st_b = os.stat(b)
+    if st_a.st_size != st_b.st_size:
+      return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+      while True:
+        chunk_a = fa.read(chunk_size)
+        chunk_b = fb.read(chunk_size)
+        if chunk_a != chunk_b:
+          return False
+        if not chunk_a:
+          return True
+  except OSError:
+    return False
 
 
 def delete(path: str) -> None:

@@ -108,5 +108,5 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
     ui.info("Aborted.")
     return
 
-  state.sync_state(repo_layout, exclude=user_patterns)
+  state.sync_state(repo_layout)
   ui.ok(f"restored {restored_count}, warned {len(to_warn)}, deleted {len(deleted)}.")

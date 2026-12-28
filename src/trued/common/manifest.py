@@ -86,8 +86,6 @@ def _validate_ignore_glob(raw_glob: Any) -> str:
     raise ConfigError(f"Invalid ignore glob: {raw_glob!r}")
   if ".." in raw_glob.split("/"):
     raise ConfigError(f"Path traversal is not allowed in ignore glob: {raw_glob!r}")
-  if not raw_glob.startswith("/"):
-    raise ConfigError(f"Ignore glob must be absolute: {raw_glob!r}")
   return raw_glob.rstrip("/") or "/"
 
 

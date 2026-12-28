@@ -45,13 +45,18 @@ paths = [
 
 
 [ignore]
-# Absolute glob patterns to exclude from drift detection.
+# Glob patterns to exclude from drift detection (matched directly via fnmatch).
 # Rules:
-#   - Must start with "/"
 #   - No ".." path traversal
 #   - No duplicate entries
 #   - Trailing slashes are stripped automatically
+# Examples:
+#   "/boot"        # exact path only
+#   "/boot/*"      # everything inside /boot/
+#   "/boot*"       # /boot, /boot/*, /boot.bak, etc.
+#   "*.pacnew"     # unanchored filename/extension pattern
 paths = [
   # "/etc/custom-cache/*",
   # "/usr/local/share/generated",
+  # "*.bak",
 ]

@@ -47,10 +47,10 @@ def pull_cmd(
   ui.step("pull", f"{src} -> {dst}", dry_run=effective_dry_run)
   if freeze:
     ui.step("freeze", rel_dst, dry_run=effective_dry_run)
-    if save_mode:
-      ui.step("mode", f"{rel_dst} = {mode_oct}", dry_run=effective_dry_run)
-    elif not is_default and rel_dst not in repo_manifest.modes:
-      ui.warn(f"Non-default mode {mode_oct} for {rel_dst} — add it to [modes] or re-run with --mode.")
+  if save_mode:
+    ui.step("mode", f"{rel_dst} = {mode_oct}", dry_run=effective_dry_run)
+  elif not is_default and rel_dst not in repo_manifest.modes:
+    ui.warn(f"Non-default mode {mode_oct} for {rel_dst} — add it to [modes] or re-run with --mode.")
 
   if effective_dry_run:
     ui.info("Dry run complete - no changes applied.")
