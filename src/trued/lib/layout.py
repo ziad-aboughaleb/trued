@@ -1,4 +1,4 @@
-"""Repository layout and path translation for trued."""
+"""Define repository layout and path translation."""
 
 from __future__ import annotations
 
@@ -29,11 +29,11 @@ class RepoLayout:
 
   @classmethod
   def from_user(cls, root: str, user: str) -> RepoLayout:
-    """Create a RepoLayout by resolving the user's home directory from pwd."""
+    """Build a RepoLayout by resolving the user's home directory."""
     try:
       home = pwd.getpwnam(user).pw_dir
     except KeyError as exc:
-      raise ConfigError(f"User does not exist: {user!r}") from exc
+      raise ConfigError(f"Invalid user: {user!r} does not exist.") from exc
     return cls(root=root, user=user, user_home=home)
 
   @property
@@ -54,31 +54,31 @@ class RepoLayout:
 
   @property
   def managed(self) -> tuple[str, ...]:
-    """Return directories whose contents are synced to the system."""
+    """Return repo directories synced to the system."""
     return (self.files_dir, self.home_dir)
 
   @property
   def required(self) -> tuple[str, ...]:
-    """Return paths required for a valid repository (manifest is optional)."""
+    """Return directories required for a valid repository."""
     return (self.files_dir, self.home_dir, self.modules_dir)
 
   @property
   def missing(self) -> tuple[str, ...]:
-    """Return any required directories that are missing or not directories."""
+    """Return required paths that are missing or not directories."""
     return tuple(p for p in self.required if not os.path.isdir(p))
 
   def validate(self) -> None:
     """Validate that the repository root and required directories exist."""
     if not os.path.isdir(self.root):
-      raise ConfigError(f"Repository root does not exist: {self.root}")
+      raise ConfigError(f"Invalid repository: root {self.root} does not exist.")
 
     missing = self.missing
     if missing:
       names = ", ".join(os.path.basename(p) for p in missing)
-      raise ConfigError(f"Repository is missing required directories: {names}")
+      raise ConfigError(f"Invalid repository: missing required directories ({names}).")
 
   def to_system_path(self, repo_path: str) -> str:
-    """Convert a repo path (relative or absolute) to its equivalent system path."""
+    """Convert a repo path to its corresponding system path."""
     is_abs = os.path.isabs(repo_path)
     try:
       p = normalize_path(
@@ -99,10 +99,10 @@ class RepoLayout:
         return os.path.join(self.user_home, *rest)
       case _:
         allowed = ", ".join(f"{os.path.basename(d)}/" for d in self.managed)
-        raise ConfigError(f"Path must be inside {allowed}: {repo_path}")
+        raise ConfigError(f"Invalid repo path: {repo_path} must be inside {allowed}.")
 
   def to_repo_path(self, system_path: str) -> str:
-    """Convert an absolute system path to its equivalent absolute path in the repo."""
+    """Convert an absolute system path to its repo path."""
     try:
       p = normalize_path(system_path)
     except PathError as exc:

@@ -1,4 +1,4 @@
-"""Restore pacman-owned files to their package defaults using pyalpm."""
+"""Restore pacman-owned files from package archives."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ _PACMAN_CACHE = "/var/cache/pacman/pkg"
 
 
 def _find_owner(path: str) -> tuple[str, str]:
-  """Return (pkg_name, pkg_version) for the package owning *path*."""
+  """Find the pacman package name and version owning path."""
   rel_path = path.lstrip("/")
   handle = pyalpm.Handle(_PACMAN_ROOT, _PACMAN_DB)
   localdb = handle.get_localdb()
@@ -27,7 +27,7 @@ def _find_owner(path: str) -> tuple[str, str]:
     if any(name == rel_path for name, _size, _mode in pkg.files):
       return pkg.name, pkg.version
 
-  raise CommandError(f"No pacman package owns: {path}")
+  raise CommandError(f"Restore failed: no pacman package owns {path}.")
 
 
 def _find_cached_pkg(pkg_name: str, pkg_ver: str) -> str | None:
@@ -53,11 +53,11 @@ def _extract_member(archive: str, rel_path: str) -> None:
       except KeyError:
         pass
 
-  raise CommandError(f"File not found inside {archive}: {rel_path}")
+  raise CommandError(f"Restore failed: {rel_path} not found in {archive}.")
 
 
 def restore_from_pacman(path: str, *, dry_run: bool = False) -> str:
-  """Restore *path* to its default version from its owning pacman package."""
+  """Restore path from its owning pacman package archive."""
   rel_path = path.lstrip("/")
   pkg_name, pkg_ver = _find_owner(path)
 
@@ -69,7 +69,7 @@ def restore_from_pacman(path: str, *, dry_run: bool = False) -> str:
     run(["pacman", "-Sw", "--noconfirm", pkg_name], capture=True)
     archive = _find_cached_pkg(pkg_name, pkg_ver)
     if archive is None:
-      raise CommandError(f"Failed to locate cached archive for {pkg_name}-{pkg_ver}")
+      raise CommandError(f"Restore failed: cached archive missing for {pkg_name}-{pkg_ver}.")
 
   _extract_member(archive, rel_path)
   return pkg_name

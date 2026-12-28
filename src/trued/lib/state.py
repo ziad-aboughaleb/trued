@@ -1,4 +1,4 @@
-"""Repository state persistence in /var/lib/<app>/state.json."""
+"""Persist repository state in /var/lib/<app>/state.json."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _read_state() -> dict[str, object]:
   except (SystemIOError, json.JSONDecodeError) as exc:
     raise ConfigError(f"Failed to read state file {STATE_FILE}: {exc}") from exc
   if not isinstance(data, dict):
-    raise ConfigError(f"Invalid state file format in {STATE_FILE}")
+    raise ConfigError(f"Invalid state file: expected JSON object in {STATE_FILE}.")
   return data
 
 
@@ -61,7 +61,7 @@ def _scan_declared(repo_layout: RepoLayout, source_dir: str) -> set[str]:
 
 
 def save_state(repo_layout: RepoLayout) -> str:
-  """Persist repo root path and initialize default tracking keys in STATE_FILE."""
+  """Save repo root and initialize state keys in STATE_FILE."""
   data = _read_state()
   data["repo_path"] = repo_layout.root
   data.setdefault("files", [])
@@ -73,11 +73,11 @@ def save_state(repo_layout: RepoLayout) -> str:
 
 
 def load_state() -> RepoState:
-  """Read and validate persisted repository state from STATE_FILE."""
+  """Load and validate repository state from STATE_FILE."""
   data = _read_state()
   saved = data.get("repo_path")
   if not isinstance(saved, str) or not saved.strip():
-    raise ConfigError("Repository not initialized")
+    raise ConfigError("Repository not initialized: no state found.")
   return RepoState(
     repo_path=saved.strip(),
     files=_read_path_set(data, "files"),
@@ -87,9 +87,9 @@ def load_state() -> RepoState:
 
 
 def sync_state(repo_layout: RepoLayout) -> dict[str, set[str]]:
-  """Update managed files and move entries removed from repo (but still on disk) to drift."""
+  """Sync tracked files and move removed repo entries to drift."""
   if not os.path.isdir(repo_layout.files_dir):
-    raise ConfigError(f"Missing files directory: {repo_layout.files_dir}")
+    raise ConfigError(f"Invalid repository: missing {repo_layout.files_dir}.")
 
   declared_files = _scan_declared(repo_layout, repo_layout.files_dir)
   declared_home = _scan_declared(repo_layout, repo_layout.home_dir)

@@ -1,4 +1,4 @@
-"""Load and execute user modules from repo_layout.modules_dir."""
+"""Load and execute user configuration modules."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class Context:
 
 @dataclass(slots=True)
 class ModuleConfig:
-  """Aggregated declarations loaded from all user modules."""
+  """Hold aggregated declarations from user modules."""
 
   packages: list[str] = field(default_factory=list)
   system_units: list[str] = field(default_factory=list)
@@ -42,7 +42,7 @@ def _execute_module(path: str, rel: str) -> Any:
   mod_name = "trued_user_module_" + stem.replace(os.sep, "_")
   spec = importlib.util.spec_from_file_location(mod_name, path)
   if spec is None or spec.loader is None:
-    raise ConfigError(f"Cannot load module: {rel}")
+    raise ConfigError(f"Module load failed: cannot load {rel}.")
 
   module = importlib.util.module_from_spec(spec)
   try:
@@ -50,21 +50,21 @@ def _execute_module(path: str, rel: str) -> Any:
   except ConfigError:
     raise
   except Exception as exc:
-    raise ConfigError(f"Failed executing module {rel}: {exc}") from exc
+    raise ConfigError(f"Module execution failed ({rel}): {exc}") from exc
   return module
 
 
 def _str_list(rel: str, key: str, value: Any) -> list[str]:
   if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set)):
-    raise ConfigError(f"Module {rel}: {key} must be a list, tuple, or set")
+    raise ConfigError(f"Invalid module {rel}: {key} must be a list, tuple, or set.")
   items = [s.strip() for s in value if isinstance(s, str) and s.strip()]
   if len(items) != len(value):
-    raise ConfigError(f"Module {rel}: {key} entries must be non-empty strings")
+    raise ConfigError(f"Invalid module {rel}: {key} entries must be non-empty strings.")
   return items
 
 
 def load_modules(repo_layout: RepoLayout, facts: SystemFacts) -> ModuleConfig:
-  """Parse and execute all user modules in repo_layout.modules_dir."""
+  """Execute user modules in modules_dir and collect config."""
   modules_dir = repo_layout.modules_dir
   if not os.path.isdir(modules_dir):
     return ModuleConfig()
@@ -105,10 +105,10 @@ def load_modules(repo_layout: RepoLayout, facts: SystemFacts) -> ModuleConfig:
 
     if (v := getattr(mod, "CHANGE_HOOKS", None)) is not None:
       if not isinstance(v, dict):
-        raise ConfigError(f"Module {rel}: CHANGE_HOOKS must be a dict of path -> hooks")
+        raise ConfigError(f"Invalid module {rel}: CHANGE_HOOKS must be a dict.")
       for path, hooks in v.items():
         if not isinstance(path, str) or not path.strip():
-          raise ConfigError(f"Module {rel}: CHANGE_HOOKS keys must be non-empty strings")
+          raise ConfigError(f"Invalid module {rel}: CHANGE_HOOKS keys must be non-empty strings.")
         config.change_hooks.setdefault(path.strip(), []).extend(_str_list(rel, f"CHANGE_HOOKS[{path!r}]", hooks))
 
   return config

@@ -1,4 +1,4 @@
-"""Evaluates filesystem drift by traversing directory trees."""
+"""Detect filesystem drift across managed and system trees."""
 
 import os
 import re
@@ -29,9 +29,9 @@ RUNTIME_DIRS = (
 
 def get_system_managed(system_tree: set[str]) -> set[str]:
   patterns = (
-    # Pseudo-filesystems, runtime, user data & mounts
+    # Skip runtime and virtual paths
     *RUNTIME_DIRS,
-    # Bootloader & kernel (deleting breaks boot)
+    # Skip bootloader and kernel paths to keep system bootable
     "/efi",
     "/boot/efi",
     "/boot/EFI",
@@ -44,7 +44,7 @@ def get_system_managed(system_tree: set[str]) -> set[str]:
     "/etc/mkinitcpio.d",
     "/usr/lib/modules/*/modules.*",
     "/usr/lib/modules/*/updates",
-    # Core identity, auth & mount config (deleting breaks login/boot)
+    # Skip core identity and mount config to preserve login and boot
     "/etc/passwd",
     "/etc/shadow",
     "/etc/group",
@@ -61,7 +61,7 @@ def get_system_managed(system_tree: set[str]) -> set[str]:
     "/etc/locale.conf",
     "/etc/vconsole.conf",
     "/etc/os-release",
-    # Systemd, pacman, TLS & networking (deleting breaks services/updates/net)
+    # Skip core service, pacman, TLS, and network state
     "/etc/pacman.d/gnupg",
     "/etc/ca-certificates",
     "/etc/ssl/certs",
@@ -72,7 +72,7 @@ def get_system_managed(system_tree: set[str]) -> set[str]:
     "/etc/systemd/user",
     "/etc/systemd/**/*.wants",
     "/etc/ssh/ssh_host*",
-    # Core binary/hook databases (deleting breaks linking/udev/locales)
+    # Skip system caches and binary databases
     "/etc/ld.so.cache",
     "/usr/lib/locale/locale-archive",
     "/usr/lib/udev/hwdb.bin",

@@ -1,4 +1,4 @@
-"""Apply command: sync files, packages, systemd units, and hooks."""
+"""Apply managed files, packages, units, and hooks."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from trued.lib.layout import RepoLayout
 
 
 def _collect_managed_pairs(repo_layout: RepoLayout) -> list[tuple[str, str]]:
-  """Return (repo_path, sys_path) pairs for all files/symlinks in managed dirs."""
+  """Collect (repo_path, sys_path) pairs for managed files and symlinks."""
   pairs: list[tuple[str, str]] = []
   for base in repo_layout.managed:
     if not os.path.isdir(base):
@@ -24,7 +24,7 @@ def _collect_managed_pairs(repo_layout: RepoLayout) -> list[tuple[str, str]]:
 
 
 def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
-  """Return (repo_path, sys_path) pairs where target is missing, a symlink, or differs."""
+  """Filter pairs to missing, symlinked, or modified targets."""
   to_sync: list[tuple[str, str]] = []
   for repo_path, sys_path in pairs:
     if not os.path.lexists(sys_path) or os.path.islink(sys_path):
@@ -37,12 +37,12 @@ def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
 
 @click.command()
 @click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
-@click.option("--now", "-n", is_flag=True, help="Start/stop systemd system units immediately.")
-@click.option("--force", "-f", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
-@click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompts and apply all changes.")
+@click.option("--now", "-n", is_flag=True, help="Start or stop system units immediately.")
+@click.option("--force", "-f", is_flag=True, help="Sync all files, units, and hooks even if unchanged.")
+@click.option("--yes", "-y", is_flag=True, help="Apply all changes without prompting.")
 @click.pass_context
 def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, yes: bool) -> None:
-  """Apply managed files, packages, systemd units, and hooks."""
+  """Apply managed files, packages, units, and hooks."""
   obj = click_ctx.obj or {}
   effective_dry_run = bool(dry_run or obj.get("dry_run", False))
   repo_layout: RepoLayout = obj["layout"]
@@ -54,7 +54,6 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
   facts = system.detect_facts()
   mod_cfg = modules.load_modules(repo_layout, facts)
 
-  # 1. Compute planned changes up front.
   all_pairs = _collect_managed_pairs(repo_layout)
   if force:
     file_pairs = all_pairs
@@ -72,7 +71,6 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
     sys_enable = list(dict.fromkeys(mod_cfg.system_units))
     usr_enable = list(dict.fromkeys(mod_cfg.user_units))
 
-  # 2. Preview everything.
   has_changes = any(
     (
       file_pairs,
@@ -88,7 +86,7 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
     )
   )
   if not has_changes:
-    ui.ok("System is already up to date.")
+    ui.ok("System is up to date.")
     return
 
   if file_pairs:
@@ -131,10 +129,9 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
       ui.step("post", cmd, dry_run=effective_dry_run)
 
   if effective_dry_run:
-    ui.info("Dry run complete - no changes applied.")
+    ui.info("Dry run complete; no changes applied.")
     return
 
-  # 3. Execute each step with its own confirmation.
   synced_count = 0
   if file_pairs and _confirm(f"Sync {len(file_pairs)} file(s)?"):
     for repo_path, sys_path in file_pairs:
@@ -168,13 +165,13 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
 
   if pending_change_hooks and _confirm(f"Run {len(pending_change_hooks)} change hook(s)?"):
     for cmd, err in hooks.run_hooks(pending_change_hooks, dry_run=False):
-      ui.error(f"Hook failed: {cmd} ({err})")
+      ui.error(f"Change hook failed ({cmd}): {err}")
 
   if mod_cfg.post_hooks and _confirm(f"Run {len(mod_cfg.post_hooks)} post hook(s)?"):
     for cmd, err in hooks.run_hooks(mod_cfg.post_hooks, dry_run=False):
-      ui.error(f"Post hook failed: {cmd} ({err})")
+      ui.error(f"Post hook failed ({cmd}): {err}")
 
   if synced_count:
     state.sync_state(repo_layout)
 
-  ui.ok("Apply complete.")
+  ui.ok("Applied changes.")

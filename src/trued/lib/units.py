@@ -1,4 +1,4 @@
-"""Systemd unit management helpers for system and global /etc/systemd/user units."""
+"""Manage system and global user systemd units."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ def _base_cmd(scope: Scope = "system") -> list[str]:
 
 
 def list_enabled(scope: Scope = "system") -> set[str]:
-  """Return enabled systemd unit names for system or global /etc/systemd/user units."""
+  """List enabled systemd units for the given scope."""
   cmd = [*_base_cmd(scope), "list-unit-files", "--state=enabled", "--no-legend", "--plain"]
   result = runner.run(cmd, capture=True, check=True)
   return {line.split()[0] for line in result.stdout.splitlines() if line.strip()}
 
 
 def diff(declared: Iterable[str], scope: Scope = "system") -> tuple[list[str], list[str]]:
-  """Return sorted (to_enable, to_disable) compared against currently enabled units."""
+  """Compute units to enable and disable against enabled state."""
   enabled = list_enabled(scope)
   wanted = set(declared)
   return sorted(wanted - enabled), sorted(enabled - wanted)
@@ -35,7 +35,7 @@ def enable(
   now: bool = False,
   dry_run: bool = False,
 ) -> None:
-  """Enable missing units for system or global /etc/systemd/user scope."""
+  """Enable declared units missing from the given scope."""
   to_enable = sorted(set(units) - list_enabled(scope))
   if not to_enable:
     return
@@ -51,7 +51,7 @@ def disable(
   now: bool = False,
   dry_run: bool = False,
 ) -> None:
-  """Disable units for system or global /etc/systemd/user scope."""
+  """Disable active units in the given scope."""
   to_disable = sorted(set(units) & list_enabled(scope))
   if not to_disable:
     return

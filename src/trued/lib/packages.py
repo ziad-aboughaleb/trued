@@ -1,4 +1,4 @@
-"""Package management helpers for Arch Linux (pacman + clean-chroot AUR builds)."""
+"""Manage native pacman and clean-chroot AUR packages."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ _AUR_TOOLS = {
 
 
 def split_packages(packages: Iterable[str]) -> tuple[list[str], list[str]]:
-  """Split declared packages into sorted (native, aur) lists without the `aur:` prefix."""
+  """Split package names into sorted native and AUR lists."""
   native: set[str] = set()
   aur: set[str] = set()
   for pkg in packages:
@@ -37,7 +37,7 @@ def split_packages(packages: Iterable[str]) -> tuple[list[str], list[str]]:
 
 
 def _register_sync_dbs(handle: pyalpm.Handle, conf_path: str = "/etc/pacman.conf") -> None:
-  """Register all configured sync repositories from pacman.conf."""
+  """Register sync repositories from pacman.conf."""
   try:
     with open(conf_path, encoding="utf-8") as f:
       for raw in f:
@@ -51,7 +51,7 @@ def _register_sync_dbs(handle: pyalpm.Handle, conf_path: str = "/etc/pacman.conf
 
 
 def list_installed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[str]:
-  """Return explicitly installed packages, prefixing foreign (AUR) ones with `aur:`."""
+  """List explicitly installed packages, prefixing AUR ones with `aur:`."""
   try:
     handle = pyalpm.Handle(root, dbpath)
     _register_sync_dbs(handle)
@@ -67,27 +67,26 @@ def list_installed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[str]
 
 
 def list_missing(declared: Iterable[str]) -> tuple[list[str], list[str]]:
-  """Return sorted (missing_native, missing_aur) compared against currently installed packages."""
+  """List declared packages missing from the system."""
   return split_packages(set(declared) - list_installed())
 
 
 def list_extra(declared: Iterable[str]) -> list[str]:
-  """Return sorted package names installed explicitly but not declared, preserving `aur:` prefix."""
+  """List explicitly installed packages not in declared set."""
   return sorted(list_installed() - set(declared))
 
 
 def _require_aur_tools() -> None:
-  """Raise CommandError if optional AUR build tools are missing from PATH."""
+  """Verify required AUR build tools exist in PATH."""
   missing_pkgs = sorted({pkg for cmd, pkg in _AUR_TOOLS.items() if shutil.which(cmd) is None})
   if missing_pkgs:
     raise CommandError(
-      f"Missing optional dependencies for AUR packages: {', '.join(missing_pkgs)}. "
-      f"Install them with: sudo pacman -S {' '.join(missing_pkgs)}"
+      f"Missing AUR build dependencies: {', '.join(missing_pkgs)}. Run: sudo pacman -S {' '.join(missing_pkgs)}"
     )
 
 
 def _ensure_chroot(chroot_dir: str, *, dry_run: bool) -> None:
-  """Create or update the clean build chroot (`root` subvolume inside chroot_dir)."""
+  """Create or update the clean AUR build chroot."""
   root_copy = os.path.join(chroot_dir, "root")
   if os.path.isdir(root_copy):
     cmd = ["arch-nspawn", root_copy, "pacman", "-Syu", "--noconfirm"]
@@ -112,7 +111,7 @@ def _build_and_install_aur(
   user: str | None,
   dry_run: bool,
 ) -> None:
-  """Clone an AUR package, build it with makechrootpkg, and install via pacman -U."""
+  """Clone, build, and install an AUR package in a clean chroot."""
   if dry_run:
     return
 
@@ -133,7 +132,7 @@ def _build_and_install_aur(
       if ".pkg.tar." in name and not name.endswith(".sig")
     ]
     if not artifacts:
-      raise CommandError(f"No built package archive found for AUR package '{pkg}'")
+      raise CommandError(f"AUR build failed: no package archive produced for '{pkg}'.")
 
     runner.run(["pacman", "-U", "--needed", "--noconfirm", *artifacts])
 
@@ -145,14 +144,14 @@ def install(
   user: str | None = None,
   dry_run: bool = False,
 ) -> None:
-  """Install missing native packages via pacman and AUR packages via clean chroot."""
+  """Install missing native and AUR packages."""
   missing_native, missing_aur = list_missing(packages)
   if not missing_native and not missing_aur:
     return
 
   for pkg in missing_aur:
     if not _AUR_PKG_RE.fullmatch(pkg) or ".." in pkg:
-      raise CommandError(f"Invalid AUR package name: {pkg!r}")
+      raise CommandError(f"Invalid AUR package name: {pkg!r}.")
 
   if missing_native:
     runner.run(["pacman", "-S", "--needed", "--noconfirm", *missing_native], dry_run=dry_run)
@@ -165,7 +164,7 @@ def install(
 
 
 def remove(packages: Iterable[str], *, dry_run: bool = False) -> None:
-  """Remove undeclared explicitly installed packages via pacman -Rns."""
+  """Remove undeclared packages via pacman -Rns."""
   targets = sorted({pkg.removeprefix("aur:") for pkg in packages if pkg.strip()})
   if targets:
     runner.run(["pacman", "-Rns", "--noconfirm", *targets], dry_run=dry_run)

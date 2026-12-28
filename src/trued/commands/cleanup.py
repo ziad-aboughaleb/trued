@@ -1,4 +1,4 @@
-"""Cleanup command: restore pacman-owned files, warn on unmanaged, and delete drift."""
+"""Clean up drifted files on the system."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from trued.lib.pacman import restore_from_pacman
 
 @click.command()
 @click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
-@click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompts and apply all changes.")
+@click.option("--yes", "-y", is_flag=True, help="Apply all changes without prompting.")
 @click.pass_context
 def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
-  """Remove stale files and restore pacman-owned ones."""
+  """Remove drifted files and restore pacman-owned paths."""
   obj = click_ctx.obj or {}
   effective_dry_run = bool(dry_run or obj.get("dry_run", False))
   repo_layout: RepoLayout = obj["layout"]
@@ -44,11 +44,11 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
       else:
         to_warn.add(path)
 
-  # Ensure nothing queued for restore or warn is also deleted.
+  # Never delete paths queued for restore or warning
   to_delete -= to_restore | to_warn
 
   if not to_restore and not to_warn and not to_delete:
-    ui.ok("No drift to clean up.")
+    ui.ok("No drift found.")
     return
 
   if to_restore:
@@ -57,7 +57,7 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
       ui.step("restore", path, dry_run=effective_dry_run)
 
   if to_warn:
-    ui.heading("Unmanaged (skipped - remove manually if not needed)")
+    ui.heading("Unmanaged paths (remove manually)")
     for path in sorted(to_warn):
       ui.warn(path)
 
@@ -68,14 +68,14 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
       ui.step("delete", path, dry_run=effective_dry_run)
 
   if effective_dry_run:
-    ui.info("Dry run complete - no changes applied.")
+    ui.info("Dry run complete; no changes applied.")
     return
 
   if not to_restore and not sorted_delete:
-    ui.ok("Nothing to restore or delete.")
+    ui.ok("No paths to restore or delete.")
     return
 
-  if not _confirm(f"Proceed with restoring {len(to_restore)} and deleting {len(sorted_delete)} path(s)?"):
+  if not _confirm(f"Restore {len(to_restore)} and delete {len(sorted_delete)} path(s)?"):
     ui.info("Aborted.")
     return
 
@@ -113,4 +113,4 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
     return
 
   state.sync_state(repo_layout)
-  ui.ok(f"restored {restored_count}, warned {len(to_warn)}, deleted {len(deleted)}.")
+  ui.ok(f"Restored {restored_count}, warned {len(to_warn)}, deleted {len(deleted)} path(s).")

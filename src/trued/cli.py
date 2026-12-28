@@ -1,4 +1,4 @@
-"""CLI entrypoint for trued."""
+"""Define the trued CLI entrypoint."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ from trued.lib.errors import ConfigError, TruedError
 
 
 def _resolve_user(flag_user: str | None, manifest_user: str | None = None) -> str:
-  """Resolve target user: --user flag > manifest default_user > SUDO_USER."""
+  """Resolve target user from flag, manifest, or SUDO_USER."""
   candidate = flag_user or manifest_user or os.environ.get("SUDO_USER") or pwd.getpwuid(os.geteuid()).pw_name
   if not isinstance(candidate, str) or not candidate or candidate == "root":
-    raise ConfigError("Could not determine non-root target user. Pass -u/--user <name>.")
+    raise ConfigError("Cannot resolve non-root user: none specified. Pass -u/--user <name>.")
   try:
     pwd.getpwnam(candidate)
   except KeyError as exc:
-    raise ConfigError(f"Target user does not exist: {candidate}") from exc
+    raise ConfigError(f"Invalid target user: {candidate} does not exist.") from exc
   return candidate
 
 
@@ -35,15 +35,15 @@ def _require_repo(user: str) -> tuple[layout.RepoLayout, state.RepoState]:
   try:
     repo_state = state.load_state()
   except ConfigError as exc:
-    ui.warn("No initialized repository found (or state file is unreadable).")
+    ui.warn("Repository not initialized or state unreadable.")
     ui.info(f"Run: {__app_name__} init <path>")
     raise ConfigError(str(exc)) from exc
 
   repo_layout = layout.RepoLayout.from_user(root=repo_state.repo_path, user=user)
   if repo_layout.missing:
-    ui.warn(f"Repository at {repo_state.repo_path} is missing or incomplete.")
+    ui.warn(f"Missing or incomplete repository: {repo_state.repo_path}.")
     ui.info(f"Run: {__app_name__} init {repo_state.repo_path}")
-    raise ConfigError(f"Invalid repository: {repo_state.repo_path}")
+    raise ConfigError(f"Invalid repository: incomplete layout at {repo_state.repo_path}.")
 
   state.sync_state(repo_layout)
   return repo_layout, state.load_state()
@@ -56,18 +56,18 @@ def _require_repo(user: str) -> tuple[layout.RepoLayout, state.RepoState]:
   "--user",
   "flag_user",
   default=None,
-  help="Target non-root user (overrides manifest and SUDO_USER).",
+  help="Set target non-root user (overrides config).",
 )
 @click.pass_context
 def cli(click_ctx: click.Context, flag_user: str | None) -> None:
-  """Minimal, strict, drift-aware declarative system and dotfile manager."""
+  """Manage system files, packages, units, and dotfiles declaratively."""
   click_ctx.ensure_object(dict)
   if click_ctx.invoked_subcommand is None:
     return
   if any(flag in sys.argv[1:] for flag in ("-h", "--help", "-v", "--version")):
     return
   if os.geteuid() != 0:
-    raise ConfigError(f"{__app_name__} requires root privileges. Run with sudo.")
+    raise ConfigError(f"Permission denied: {__app_name__} requires root. Run with sudo.")
 
   if click_ctx.invoked_subcommand == "init":
     user = _resolve_user(flag_user)
@@ -97,7 +97,7 @@ cli.add_command(save_cmd, name="save")
 
 
 def main() -> None:
-  """Run the CLI with centralized error handling."""
+  """Run the CLI with error handling."""
   try:
     cli(standalone_mode=True)
   except TruedError as exc:

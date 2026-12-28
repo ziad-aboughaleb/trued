@@ -1,4 +1,4 @@
-"""Pure path normalization and validation helpers."""
+"""Normalize and validate filesystem paths."""
 
 from __future__ import annotations
 
@@ -14,27 +14,27 @@ def normalize_path(
   allowed_roots: Sequence[str] | None = None,
   require_relative: bool = False,
 ) -> str:
-  """Normalize and validate a path without resolving symlinks or allowing traversal."""
+  """Normalize and validate a path without resolving symlinks."""
   if "\x00" in path:
-    raise PathError(f"Path contains null byte: {path!r}")
+    raise PathError(f"Invalid path: null byte in {path!r}.")
   if ".." in path.split(os.sep):
-    raise PathError(f"Path traversal is not allowed: {path}")
+    raise PathError(f"Invalid path: '..' traversal disallowed in {path}.")
 
   normalized = os.path.normpath(path)
   if require_relative == os.path.isabs(normalized):
     expected = "relative" if require_relative else "absolute"
-    raise PathError(f"Path must be {expected}: {path}")
+    raise PathError(f"Invalid path: {path} must be {expected}.")
 
   if allowed_roots is not None:
     roots = [os.path.normpath(root) for root in allowed_roots]
     if any(not os.path.isabs(root) for root in roots):
-      raise PathError("All entries in allowed_roots must be absolute paths.")
+      raise PathError("Invalid allowed_roots: all entries must be absolute.")
     is_allowed = (
       any(os.path.commonpath((root, os.path.join(root, normalized))) == root for root in roots)
       if require_relative
       else any(os.path.commonpath((root, normalized)) == root for root in roots)
     )
     if not is_allowed:
-      raise PathError(f"Path {normalized} is outside allowed roots: {roots}")
+      raise PathError(f"Invalid path: {normalized} is outside {roots}.")
 
   return normalized

@@ -1,4 +1,4 @@
-"""Filesystem helpers for files, symlinks, and directories."""
+"""Provide filesystem helpers for files, symlinks, and directories."""
 
 from __future__ import annotations
 
@@ -42,14 +42,14 @@ def read_text(path: str) -> str:
   try:
     with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8") as file:
       if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-        raise SystemIOError(f"Not a regular file: {target}")
+        raise SystemIOError(f"Read failed: {target} is not a regular file.")
       return file.read()
   except (OSError, UnicodeDecodeError) as exc:
     raise SystemIOError(f"Failed to read {target}: {exc}") from exc
 
 
 def write_text(path: str, content: str, *, mode: int = 0o644) -> None:
-  """Atomically write UTF-8 text to *path* using a temp file and os.replace."""
+  """Atomically write UTF-8 text to path via a temp file."""
   target = normalize_path(path)
   parent = os.path.dirname(target)
   tmp_path: str | None = None
@@ -113,7 +113,7 @@ def copy(
   try:
     src_stat = os.lstat(src_path) if preserve_symlinks else os.stat(src_path)
   except OSError as exc:
-    raise SystemIOError(f"Source does not exist: {src_path}") from exc
+    raise SystemIOError(f"Copy failed: source {src_path} does not exist.") from exc
 
   try:
     if os.path.lexists(dst_path) and os.path.samefile(src_path, dst_path):
@@ -134,7 +134,7 @@ def copy(
     elif stat.S_ISREG(src_stat.st_mode):
       _copy_file(src_path, dst_path)
     else:
-      raise SystemIOError(f"Unsupported source type: {src_path}")
+      raise SystemIOError(f"Copy failed: unsupported file type at {src_path}.")
   except (OSError, shutil.Error) as exc:
     raise SystemIOError(f"Failed to copy {src_path} to {dst_path}: {exc}") from exc
 
@@ -146,7 +146,7 @@ def set_metadata(
   group: str | int | None = None,
   mode: int | None = None,
 ) -> None:
-  """Set owner, group, and/or mode on *path*."""
+  """Set owner, group, and mode on path."""
   target = normalize_path(path)
   try:
     uid = pwd.getpwnam(owner).pw_uid if isinstance(owner, str) else (-1 if owner is None else owner)
@@ -160,7 +160,7 @@ def set_metadata(
 
 
 def equal(path_a: str, path_b: str, *, chunk_size: int = 65536) -> bool:
-  """Return True if two regular files refer to the same file or have identical bytes."""
+  """Check whether two regular files have identical content."""
   a = normalize_path(path_a)
   b = normalize_path(path_b)
   try:
@@ -186,7 +186,7 @@ def delete(path: str) -> None:
   """Delete a file, symlink, or directory tree."""
   target = normalize_path(path)
   if target == os.path.dirname(target):
-    raise PathError(f"Refusing to delete root path: {target}")
+    raise PathError(f"Delete failed: cannot delete root path {target}.")
 
   try:
     if os.path.islink(target) or os.path.isfile(target):

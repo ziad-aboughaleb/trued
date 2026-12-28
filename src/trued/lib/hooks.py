@@ -1,4 +1,4 @@
-"""Hook runner for file change hooks and post-apply hooks."""
+"""Collect and run file-change and post-apply hooks."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ from trued.lib.layout import RepoLayout
 
 
 def _dedupe(commands: Iterable[str]) -> list[str]:
-  """Preserve order while removing empty or duplicate hook commands."""
+  """Deduplicate non-empty hook commands while preserving order."""
   return list(dict.fromkeys(cmd.strip() for cmd in commands if cmd.strip()))
 
 
 def _resolve_pair(target: str, repo_layout: RepoLayout) -> tuple[str, str]:
-  """Resolve a hook key (system path, relative repo path, or absolute repo path) to (repo_path, sys_path)."""
+  """Resolve a hook target key to (repo_path, sys_path)."""
   cleaned = os.path.normpath(target.strip())
   if os.path.isabs(cleaned):
     if cleaned == repo_layout.root or cleaned.startswith(repo_layout.root + os.sep):
@@ -27,7 +27,7 @@ def _resolve_pair(target: str, repo_layout: RepoLayout) -> tuple[str, str]:
 
 
 def _files_differ(repo_path: str, sys_path: str) -> bool:
-  """Return True if sys_path is missing or differs from repo_path (content or symlink target)."""
+  """Check whether sys_path differs from repo_path or is missing."""
   if not os.path.lexists(sys_path):
     return True
   if os.path.islink(sys_path) or os.path.islink(repo_path):
@@ -41,7 +41,7 @@ def collect_change_hooks(
   change_hooks: Mapping[str, list[str]],
   repo_layout: RepoLayout,
 ) -> list[str]:
-  """Check hook targets against the repo now and return deduplicated commands to run later."""
+  """Collect deduplicated change hooks for modified or missing files."""
   to_run: list[str] = []
   for target, cmds in change_hooks.items():
     repo_path, sys_path = _resolve_pair(target, repo_layout)
@@ -51,7 +51,7 @@ def collect_change_hooks(
 
 
 def run_hooks(commands: Iterable[str], *, dry_run: bool = False) -> list[tuple[str, str]]:
-  """Run each shell hook, continuing on failure. Returns list of (command, error)."""
+  """Run shell hooks sequentially and return (command, error) failures."""
   failures: list[tuple[str, str]] = []
   for cmd in commands:
     try:

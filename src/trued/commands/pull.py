@@ -1,4 +1,4 @@
-"""Pull command: copy a system file into the repo and optionally record it in the manifest."""
+"""Pull a system file into the repository."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from trued.lib.layout import RepoLayout
 @click.command()
 @click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
 @click.argument("path")
-@click.option("--freeze", "-f", is_flag=True, help="Add the path to manifest freeze list.")
-@click.option("--mode", "-m", "save_mode", is_flag=True, help="Save the file mode in the manifest.")
+@click.option("--freeze", "-f", is_flag=True, help="Add path to manifest freeze list.")
+@click.option("--mode", "-m", "save_mode", is_flag=True, help="Record file mode in manifest.")
 @click.pass_context
 def pull_cmd(
   click_ctx: click.Context,
@@ -33,9 +33,9 @@ def pull_cmd(
 
   src = os.path.abspath(path)
   if not os.path.lexists(src):
-    raise PathError(f"Path does not exist: {src}")
+    raise PathError(f"Pull failed: {src} does not exist.")
   if not os.path.exists(src):
-    raise PathError(f"Broken symlink: {src}")
+    raise PathError(f"Pull failed: {src} is a broken symlink.")
 
   dst = repo_layout.to_repo_path(src)
   rel_dst = os.path.relpath(dst, repo_layout.root)
@@ -50,10 +50,10 @@ def pull_cmd(
   if save_mode:
     ui.step("mode", f"{rel_dst} = {mode_oct}", dry_run=effective_dry_run)
   elif not is_default and rel_dst not in repo_manifest.modes:
-    ui.warn(f"Non-default mode {mode_oct} for {rel_dst} — add it to [modes] or re-run with --mode.")
+    ui.warn(f"Non-default mode {mode_oct} on {rel_dst}; add to [modes] or pass --mode.")
 
   if effective_dry_run:
-    ui.info("Dry run complete - no changes applied.")
+    ui.info("Dry run complete; no changes applied.")
     return
 
   fs.copy(src, dst, preserve_symlinks=False)

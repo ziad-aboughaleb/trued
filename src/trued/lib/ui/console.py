@@ -1,4 +1,4 @@
-"""Minimal console output and confirmation prompts."""
+"""Provide console output and confirmation prompt helpers."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _color_enabled(stream: TextIO) -> bool:
 
 
 def paint(text: str, style: Style, *, stream: TextIO | None = None) -> str:
-  """Wrap *text* in an ANSI style, only when *stream* is a TTY."""
+  """Wrap text in an ANSI style when stream is a TTY."""
   target = sys.stdout if stream is None else stream
   if not _color_enabled(target):
     return text
@@ -59,7 +59,7 @@ def error(message: str) -> None:
 
 
 def trace(exc: BaseException) -> None:
-  """Print a clean, formatted traceback to stderr."""
+  """Print a formatted traceback to stderr."""
   error(f"{type(exc).__name__}: {exc}")
   for frame in traceback.extract_tb(exc.__traceback__):
     loc = _epaint(f"{Path(frame.filename).name}:{frame.lineno}", "cyan")
@@ -76,9 +76,9 @@ def step(verb: str, target: str, *, dry_run: bool = False) -> None:
 
 
 def confirm(question: str, *, default: bool = False) -> bool:
-  """Ask a yes/no question. Non-interactive sessions always return False."""
+  """Prompt for yes/no confirmation, returning False if non-interactive."""
   if not sys.stdin.isatty():
-    warn(f"non-interactive session, answering 'no': {question}")
+    warn(f"Skipped prompt in non-interactive session: {question}")
     return False
 
   suffix = "Y/n" if default else "y/N"

@@ -1,4 +1,4 @@
-"""Init command: create new repository with required structure."""
+"""Initialize a new trued repository."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from trued.lib.errors import ConfigError, SystemIOError
   "path",
   cls=ui.StyledArgument,
   type=click.Path(path_type=str, file_okay=False, resolve_path=True),
-  help="Directory where the repository will be created.",
+  help="Create repository at this directory.",
 )
 @click.pass_context
 def init_cmd(click_ctx: click.Context, dry_run: bool, path: str) -> None:
@@ -31,21 +31,21 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: str) -> None:
   already_valid = False
   if os.path.lexists(root):
     if not os.path.isdir(root):
-      raise ConfigError(f"Path is not a directory: {root}")
+      raise ConfigError(f"Invalid repository path: {root} is not a directory.")
     missing = repo_layout.missing
     if not missing and os.path.lexists(repo_layout.manifest):
       already_valid = True
     else:
       matched = len(repo_layout.required) - len(missing)
       if matched < 2 and os.listdir(root):
-        raise ConfigError(f"Directory is not empty: {root}")
+        raise ConfigError(f"Invalid repository path: {root} is not empty.")
 
   if already_valid:
     if effective_dry_run:
       ui.step("save", state.STATE_FILE, dry_run=True)
     else:
       state.save_state(repo_layout)
-      ui.ok(f"Adopted existing repository at {root}")
+      ui.ok(f"Adopted repository at {root}.")
     return
 
   for directory in repo_layout.required:
@@ -72,4 +72,4 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: str) -> None:
     ui.step("save", state.STATE_FILE, dry_run=True)
   else:
     state.save_state(repo_layout)
-    ui.ok(f"Initialized repository at {root}")
+    ui.ok(f"Initialized repository at {root}.")

@@ -1,4 +1,4 @@
-"""Runtime Linux system and hardware fact detection."""
+"""Detect Linux host and hardware facts."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ _DESKTOP_CHASSIS_TYPES: frozenset[str] = frozenset({"3", "4", "5", "6", "7", "15
 
 @dataclass(frozen=True)
 class SystemFacts:
-  """Immutable snapshot of host metadata and hardware attributes."""
+  """Store detected host and hardware facts."""
 
   hostname: str
   machine_id: str
@@ -143,7 +143,7 @@ def _detect_is_laptop(
 
 
 def detect_facts() -> SystemFacts:
-  """Probe the current Linux host and return a frozen SystemFacts instance."""
+  """Probe the host and return a SystemFacts snapshot."""
   return SystemFacts(
     hostname=_detect_hostname(),
     machine_id=_detect_machine_id(),

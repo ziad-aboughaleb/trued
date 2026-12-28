@@ -1,4 +1,4 @@
-"""Subprocess runner with explicit dry-run, privilege dropping, and error handling."""
+"""Run subprocesses with dry-run support and privilege dropping."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _build_env(
   base_env: Mapping[str, str] | None,
   pw: pwd.struct_passwd | None,
 ) -> dict[str, str] | None:
-  """Prepare the child environment, updating identity vars when dropping privileges."""
+  """Build child environment with updated identity vars when dropping privileges."""
   if pw is None:
     return dict(base_env) if base_env is not None else None
 
@@ -44,9 +44,9 @@ def run(
   timeout: float | None = None,
   user: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-  """Execute a command with optional dry-run logging, privilege dropping, and error wrapping."""
+  """Run a subprocess with optional dry-run, user drop, and timeout."""
   if not cmd or not cmd[0]:
-    raise CommandError("Cannot execute an empty command")
+    raise CommandError("Command failed: empty command.")
 
   full_cmd = list(cmd)
   if dry_run:
@@ -61,7 +61,7 @@ def run(
     try:
       pw = pwd.getpwnam(user)
     except KeyError as exc:
-      raise CommandError(f"User does not exist: {user!r}") from exc
+      raise CommandError(f"Command failed: user {user!r} does not exist.") from exc
     drop_kwargs = {
       "user": pw.pw_uid,
       "group": pw.pw_gid,
@@ -80,16 +80,16 @@ def run(
       **drop_kwargs,
     )
   except FileNotFoundError as exc:
-    raise CommandError(f"Command not found: {full_cmd[0]}") from exc
+    raise CommandError(f"Command not found: {full_cmd[0]}.") from exc
   except PermissionError as exc:
-    raise CommandError(f"Permission denied: {full_cmd[0]}") from exc
+    raise CommandError(f"Permission denied: {full_cmd[0]}.") from exc
   except subprocess.TimeoutExpired as exc:
-    raise CommandError(f"Command timed out after {timeout}s: {shlex.join(full_cmd)}") from exc
+    raise CommandError(f"Command timed out after {timeout}s: {shlex.join(full_cmd)}.") from exc
   except OSError as exc:
     raise CommandError(f"Failed to run {full_cmd[0]}: {exc}") from exc
 
   if check and result.returncode != 0:
-    msg = f"Command failed ({result.returncode}): {shlex.join(full_cmd)}"
+    msg = f"Command failed (exit {result.returncode}): {shlex.join(full_cmd)}."
     if capture and (detail := (result.stderr or result.stdout or "").strip()):
       msg = f"{msg}\n{detail}"
     raise CommandError(msg)
@@ -102,11 +102,11 @@ def run_many(
   *,
   max_workers: int | None = None,
 ) -> list[T]:
-  """Execute multiple zero-arg callables concurrently, preserving input order."""
+  """Run zero-arg callables concurrently in input order."""
   if not tasks:
     return []
   if max_workers is not None and max_workers < 1:
-    raise CommandError(f"max_workers must be >= 1, got {max_workers}")
+    raise CommandError(f"Invalid max_workers: expected >= 1, got {max_workers}.")
 
   results: list[T | None] = [None] * len(tasks)
   with ThreadPoolExecutor(max_workers=max_workers) as pool:

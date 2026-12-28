@@ -1,4 +1,4 @@
-"""Custom Click classes with ANSI-styled help output."""
+"""Provide Click classes with ANSI-styled help output."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _write_dl(
   term_style: str = "cyan",
   col_spacing: int = 2,
 ) -> None:
-  """Write a definition list aligned by visible width with wrapped descriptions."""
+  """Write an aligned definition list with wrapped descriptions."""
   if not rows:
     return
 
@@ -45,7 +45,7 @@ def _write_dl(
 
 
 class StyledArgument(click.Argument):
-  """Click Argument with an optional help description."""
+  """Extend Click Argument with a help description."""
 
   def __init__(self, *args, help: str = "", **kwargs) -> None:
     super().__init__(*args, **kwargs)
@@ -53,7 +53,7 @@ class StyledArgument(click.Argument):
 
 
 class StyledCommand(click.Command):
-  """Click Command with styled usage, help text, arguments, and options."""
+  """Style Click Command usage, help text, arguments, and options."""
 
   def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
     self.format_usage(ctx, formatter)
@@ -97,7 +97,7 @@ class StyledCommand(click.Command):
 
 
 class StyledGroup(StyledCommand, click.Group):
-  """Click Group that styles itself and all registered subcommands."""
+  """Style Click Group and its registered subcommands."""
 
   command_class = StyledCommand
   group_class = type  # type: ignore[assignment]
