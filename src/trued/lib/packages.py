@@ -121,9 +121,11 @@ def _build_and_install_aur(
     if user:
       _chown_tree(tmp, user)
 
+    env = {**os.environ, "SUDO_USER": user} if user else None
     runner.run(
       ["makechrootpkg", "-c", "-r", chroot_dir, "--", "--noconfirm"],
       cwd=build_dir,
+      env=env,
     )
 
     artifacts = [
