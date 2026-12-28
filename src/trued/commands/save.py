@@ -39,7 +39,7 @@ def save_cmd(click_ctx: click.Context, dry_run: bool, record_mode: bool) -> None
         ui.warn(f"Broken symlink on system, skipping: {sys_path}")
         continue
 
-      if rel_path not in frozen and not fs.files_equal(sys_path, repo_path):
+      if rel_path not in frozen and not fs.equal(sys_path, repo_path):
         ui.step("save", f"{sys_path} -> {repo_path}", dry_run=effective_dry_run)
         saved += 1
 

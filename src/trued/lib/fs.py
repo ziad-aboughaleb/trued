@@ -147,7 +147,7 @@ def set_metadata(
     raise SystemIOError(f"Failed to set metadata on {target}: {exc}") from exc
 
 
-def files_equal(path_a: str, path_b: str, *, chunk_size: int = 65536) -> bool:
+def equal(path_a: str, path_b: str, *, chunk_size: int = 65536) -> bool:
   """Return True if two regular files refer to the same file or have identical bytes."""
   a = normalize_path(path_a)
   b = normalize_path(path_b)

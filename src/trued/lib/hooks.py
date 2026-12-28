@@ -2,69 +2,62 @@
 
 from __future__ import annotations
 
-import filecmp
-from pathlib import Path
+import os
+from collections.abc import Iterable, Mapping
 
-from trued.lib import layout, runner, ui
+from trued.lib import fs, runner
+from trued.lib.layout import RepoLayout
 
 
-def _dedupe(commands: list[str]) -> list[str]:
-  """Preserve order while removing duplicate hook commands."""
+def _dedupe(commands: Iterable[str]) -> list[str]:
+  """Preserve order while removing empty or duplicate hook commands."""
   return list(dict.fromkeys(cmd.strip() for cmd in commands if cmd.strip()))
 
 
-def _files_differ(sys_path: Path, repo_path: Path) -> bool:
-  """Return True if sys_path and repo_path differ in content or symlink target."""
-  if sys_path.is_symlink() or repo_path.is_symlink():
-    if sys_path.is_symlink() != repo_path.is_symlink():
+def _resolve_pair(target: str, repo_layout: RepoLayout) -> tuple[str, str]:
+  """Resolve a hook key (system path, relative repo path, or absolute repo path) to (repo_path, sys_path)."""
+  cleaned = os.path.normpath(target.strip())
+  if os.path.isabs(cleaned):
+    if cleaned == repo_layout.root or cleaned.startswith(repo_layout.root + os.sep):
+      return cleaned, repo_layout.to_system_path(cleaned)
+    return repo_layout.to_repo_path(cleaned), cleaned
+  abs_repo = os.path.join(repo_layout.root, cleaned)
+  return abs_repo, repo_layout.to_system_path(cleaned)
+
+
+def _files_differ(repo_path: str, sys_path: str) -> bool:
+  """Return True if sys_path is missing or differs from repo_path (content or symlink target)."""
+  if not os.path.lexists(sys_path):
+    return True
+  if os.path.islink(sys_path) or os.path.islink(repo_path):
+    if os.path.islink(sys_path) != os.path.islink(repo_path):
       return True
-    return sys_path.readlink() != repo_path.readlink()
-  return not filecmp.cmp(sys_path, repo_path, shallow=False)
-
-
-def detect_changed(layout: layout.RepoLayout) -> set[Path]:
-  """Return system paths where the file on disk differs from the repo copy (or is missing)."""
-  changed: set[Path] = set()
-  for base in (layout.files_dir, layout.home_dir):
-    if not base.is_dir():
-      continue
-    for repo_path in layout.fast_scan(base):
-      sys_path, meta = layout.repo_to_system(repo_path)
-      if meta.no_sync:
-        continue
-      if base == layout.home_dir and sys_path.is_symlink() and sys_path.readlink() == repo_path:
-        continue
-      if not (sys_path.exists() or sys_path.is_symlink()) or _files_differ(sys_path, repo_path):
-        changed.add(sys_path)
-  return changed
-
-
-def _run_hook(cmd: str, label: str, *, dry_run: bool) -> None:
-  if dry_run:
-    ui.step(label, cmd, dry_run=True)
-    return
-  ui.step(label, cmd)
-  runner.run(["sh", "-c", cmd], check=True)
+    return os.readlink(sys_path) != os.readlink(repo_path)
+  return not fs.equal(sys_path, repo_path)
 
 
 def run_change_hooks(
-  change_hooks: dict[str, list[str]],
-  changed_paths: list[Path] | set[Path],
+  change_hooks: Mapping[str, list[str]],
+  repo_layout: RepoLayout,
   *,
   dry_run: bool = False,
-) -> None:
-  """Run hooks registered for any path in changed_paths (deduplicated, order preserved)."""
-  changed = {str(p) for p in changed_paths}
+) -> list[str]:
+  """Check each hook target against the repo and run commands only for changed files."""
   to_run: list[str] = []
   for target, cmds in change_hooks.items():
-    if target in changed:
+    repo_path, sys_path = _resolve_pair(target, repo_layout)
+    if _files_differ(repo_path, sys_path):
       to_run.extend(cmds)
 
-  for cmd in _dedupe(to_run):
-    _run_hook(cmd, "change-hook", dry_run=dry_run)
+  commands = _dedupe(to_run)
+  for cmd in commands:
+    runner.run(["sh", "-c", cmd], dry_run=dry_run)
+  return commands
 
 
-def run_post_hooks(post_hooks: list[str], *, dry_run: bool = False) -> None:
+def run_post_hooks(post_hooks: Iterable[str], *, dry_run: bool = False) -> list[str]:
   """Run post-apply hooks once each in declaration order."""
-  for cmd in _dedupe(post_hooks):
-    _run_hook(cmd, "post-hook", dry_run=dry_run)
+  commands = _dedupe(post_hooks)
+  for cmd in commands:
+    runner.run(["sh", "-c", cmd], dry_run=dry_run)
+  return commands
