@@ -12,8 +12,8 @@ from trued.lib.pacman import restore_from_pacman
 
 
 @click.command()
-@click.option("-n", "--dry-run", is_flag=True, help="Preview changes without applying.")
-@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts and apply all changes.")
+@click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
+@click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompts and apply all changes.")
 @click.pass_context
 def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
   """Remove stale files and restore pacman-owned ones."""

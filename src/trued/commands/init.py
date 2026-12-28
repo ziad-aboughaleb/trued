@@ -11,7 +11,7 @@ from trued.lib.errors import ConfigError, SystemIOError
 
 
 @click.command()
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
 @click.argument(
   "path",
   cls=ui.StyledArgument,

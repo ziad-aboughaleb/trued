@@ -12,7 +12,7 @@ from trued.lib.layout import RepoLayout
 
 
 @click.command()
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
 @click.option("-m", "--mode", "record_mode", is_flag=True, help="Record system file modes in manifest [modes].")
 @click.pass_context
 def save_cmd(click_ctx: click.Context, dry_run: bool, record_mode: bool) -> None:

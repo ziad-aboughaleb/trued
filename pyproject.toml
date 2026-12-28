@@ -3,6 +3,7 @@ name = "trued"
 version = "0.1.0"
 description = "Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux"
 readme = "README.md"
+license = "MIT"
 authors = [{ name = "ziad-aboughaleb", email = "ziadaboughaleb@gmail.com" }]
 requires-python = ">=3.14"
 dependencies = ["click>=8.5.1", "pyalpm>=0.10.12", "zstandard>=0.26.0"]

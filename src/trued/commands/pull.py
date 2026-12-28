@@ -13,7 +13,7 @@ from trued.lib.layout import RepoLayout
 
 
 @click.command()
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
 @click.argument("path")
 @click.option("--freeze", "-f", is_flag=True, help="Add the path to manifest freeze list.")
 @click.option("--mode", "-m", "save_mode", is_flag=True, help="Save the file mode in the manifest.")

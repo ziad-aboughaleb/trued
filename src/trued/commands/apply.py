@@ -36,10 +36,10 @@ def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 @click.command()
-@click.option("-n", "--dry-run", is_flag=True, help="Preview changes without applying.")
-@click.option("--now", is_flag=True, help="Start/stop systemd system units immediately.")
-@click.option("-f", "--force", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
-@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts and apply all changes.")
+@click.option("--dry-run", "-d", is_flag=True, help="Preview changes without applying.")
+@click.option("--now", "-n", is_flag=True, help="Start/stop systemd system units immediately.")
+@click.option("--force", "-f", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
+@click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompts and apply all changes.")
 @click.pass_context
 def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, yes: bool) -> None:
   """Apply managed files, packages, systemd units, and hooks."""
