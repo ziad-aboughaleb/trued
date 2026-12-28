@@ -11,8 +11,8 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, TypeVar, cast
 
-from trued.common import ui
-from trued.common.errors import CommandError
+from trued.lib import ui
+from trued.lib.errors import CommandError
 
 T = TypeVar("T")
 _LOG_LOCK = threading.Lock()

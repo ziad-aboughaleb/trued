@@ -7,9 +7,9 @@ from fnmatch import translate
 
 import pyalpm
 
-from trued.common.errors import ConfigError
-from trued.common.fs import get_system_tree
-from trued.common.layout import RepoLayout
+from trued.lib.errors import ConfigError
+from trued.lib.fs import get_system_tree
+from trued.lib.layout import RepoLayout
 
 RUNTIME_DIRS = (
   "/usr/share/mime",

@@ -10,8 +10,8 @@ import stat
 import tempfile
 from collections.abc import Sequence
 
-from trued.common.errors import PathError, SystemIOError
-from trued.common.paths import normalize_path
+from trued.lib.errors import PathError, SystemIOError
+from trued.lib.paths import normalize_path
 
 
 def get_system_tree(root: str = "/", exclude: Sequence[str] = ()) -> set[str]:

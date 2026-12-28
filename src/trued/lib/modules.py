@@ -1,4 +1,4 @@
-"""Load and execute user modules from layout.modules_dir."""
+"""Load and execute user modules from repo_layout.modules_dir."""
 
 from __future__ import annotations
 
@@ -8,9 +8,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import trued
-from trued.common import fs, layout
-from trued.common.errors import ConfigError
-from trued.common.system import SystemFacts
+from trued.lib import fs
+from trued.lib.errors import ConfigError
+from trued.lib.layout import RepoLayout
+from trued.lib.system import SystemFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,10 +63,11 @@ def _str_list(rel: str, key: str, value: Any) -> list[str]:
   return items
 
 
-def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleConfig:
+def load_modules(repo_layout: RepoLayout, facts: SystemFacts) -> ModuleConfig:
+  """Parse and execute all user modules in repo_layout.modules_dir."""
   modules_dir = repo_layout.modules_dir
   if not os.path.isdir(modules_dir):
-    raise ConfigError(f"Missing modules directory: {modules_dir}")
+    return ModuleConfig()
 
   ctx = Context(
     app_name=trued.__app_name__,
@@ -92,14 +94,15 @@ def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleCo
     if callable(fn := getattr(mod, "configure", None)):
       fn(ctx)
 
-    if (v := getattr(mod, "PACKAGES", None)) is not None:
-      config.packages.extend(_str_list(rel, "PACKAGES", v))
-    if (v := getattr(mod, "SYSTEM_UNITS", None)) is not None:
-      config.system_units.extend(_str_list(rel, "SYSTEM_UNITS", v))
-    if (v := getattr(mod, "USER_UNITS", None)) is not None:
-      config.user_units.extend(_str_list(rel, "USER_UNITS", v))
-    if (v := getattr(mod, "POST_HOOKS", None)) is not None:
-      config.post_hooks.extend(_str_list(rel, "POST_HOOKS", v))
+    for attr, target in (
+      ("PACKAGES", config.packages),
+      ("SYSTEM_UNITS", config.system_units),
+      ("USER_UNITS", config.user_units),
+      ("POST_HOOKS", config.post_hooks),
+    ):
+      if (v := getattr(mod, attr, None)) is not None:
+        target.extend(_str_list(rel, attr, v))
+
     if (v := getattr(mod, "CHANGE_HOOKS", None)) is not None:
       if not isinstance(v, dict):
         raise ConfigError(f"Module {rel}: CHANGE_HOOKS must be a dict of path -> hooks")

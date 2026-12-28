@@ -5,7 +5,7 @@ from __future__ import annotations
 import filecmp
 from pathlib import Path
 
-from trued.common import layout, runner, ui
+from trued.lib import layout, runner, ui
 
 
 def _dedupe(commands: list[str]) -> list[str]:

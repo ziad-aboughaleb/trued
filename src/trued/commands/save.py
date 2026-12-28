@@ -7,8 +7,8 @@ import stat
 
 import click
 
-from trued.common import fs, manifest, state, ui
-from trued.common.layout import RepoLayout
+from trued.lib import fs, manifest, state, ui
+from trued.lib.layout import RepoLayout
 
 
 @click.command()

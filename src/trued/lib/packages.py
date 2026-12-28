@@ -7,8 +7,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from trued.common import runner, ui
-from trued.common.errors import CommandError
+from trued.lib import runner, ui
+from trued.lib.errors import CommandError
 
 CHROOT_DIR = Path("/var/lib/archbuild/trued-chroot")
 AUR_URL = "https://aur.archlinux.org/{pkg}.git"

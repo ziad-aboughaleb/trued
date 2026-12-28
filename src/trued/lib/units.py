@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Literal
 
-from trued.common import runner, ui
-from trued.common.errors import CommandError
+from trued.lib import runner, ui
+from trued.lib.errors import CommandError
 
 Scope = Literal["system", "user"]
 

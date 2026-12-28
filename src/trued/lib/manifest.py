@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
-from trued.common import fs
-from trued.common.errors import ConfigError, PathError, SystemIOError
-from trued.common.layout import RepoLayout
-from trued.common.paths import normalize_path
+from trued.lib import fs
+from trued.lib.errors import ConfigError, PathError, SystemIOError
+from trued.lib.layout import RepoLayout
+from trued.lib.paths import normalize_path
 
 _DEFAULT_MANIFEST = resources.files("trued.defaults").joinpath("trued.toml")
 _MODE_RE = re.compile(r"[0-7]{3,4}")

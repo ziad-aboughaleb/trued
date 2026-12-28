@@ -7,8 +7,8 @@ import pwd
 from dataclasses import dataclass
 
 from trued import __app_name__
-from trued.common.errors import ConfigError, PathError
-from trued.common.paths import normalize_path
+from trued.lib.errors import ConfigError, PathError
+from trued.lib.paths import normalize_path
 
 
 @dataclass(frozen=True)

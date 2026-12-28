@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 
-from trued.common.errors import PathError
+from trued.lib.errors import PathError
 
 
 def normalize_path(

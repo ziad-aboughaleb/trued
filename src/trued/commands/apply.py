@@ -11,8 +11,7 @@ from pathlib import Path
 import click
 
 from trued.commands.cleanup import cleanup_cmd
-from trued.common import layout, system, ui
-from trued.core import hooks, modules, packages, units
+from trued.lib import hooks, layout, modules, packages, system, ui, units
 
 
 def _user_ids(user: str) -> tuple[int, int]:

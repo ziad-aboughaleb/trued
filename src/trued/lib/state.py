@@ -7,10 +7,10 @@ import os
 from dataclasses import dataclass
 
 from trued import __app_name__
-from trued.common import fs
-from trued.common.errors import ConfigError, SystemIOError
-from trued.common.fs import get_system_tree
-from trued.common.layout import RepoLayout
+from trued.lib import fs
+from trued.lib.errors import ConfigError, SystemIOError
+from trued.lib.fs import get_system_tree
+from trued.lib.layout import RepoLayout
 
 STATE_DIR = os.path.join("/var/lib", __app_name__)
 STATE_FILE = os.path.join(STATE_DIR, "state.json")

@@ -9,8 +9,8 @@ import tarfile
 import pyalpm
 import zstandard
 
-from trued.common.errors import CommandError
-from trued.common.runner import run
+from trued.lib.errors import CommandError
+from trued.lib.runner import run
 
 _PACMAN_ROOT = "/"
 _PACMAN_DB = "/var/lib/pacman"

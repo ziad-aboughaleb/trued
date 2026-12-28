@@ -6,8 +6,8 @@ import os
 
 import click
 
-from trued.common import fs, layout, manifest, state, ui
-from trued.common.errors import ConfigError, SystemIOError
+from trued.lib import fs, layout, manifest, state, ui
+from trued.lib.errors import ConfigError, SystemIOError
 
 
 @click.command()

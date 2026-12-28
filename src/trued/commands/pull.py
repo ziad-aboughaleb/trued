@@ -7,9 +7,9 @@ import stat
 
 import click
 
-from trued.common import fs, manifest, state, ui
-from trued.common.errors import PathError
-from trued.common.layout import RepoLayout
+from trued.lib import fs, manifest, state, ui
+from trued.lib.errors import PathError
+from trued.lib.layout import RepoLayout
 
 
 @click.command()

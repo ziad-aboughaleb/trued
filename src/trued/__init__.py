@@ -11,6 +11,6 @@ except PackageNotFoundError:
   __description__ = None
   __version__ = "0.0.0.dev0"
 
-from trued.core.modules import Context
+from trued.lib.modules import Context
 
 __all__ = ["Context", "__app_name__", "__description__", "__version__"]

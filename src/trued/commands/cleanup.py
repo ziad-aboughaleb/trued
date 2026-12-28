@@ -6,9 +6,9 @@ import os
 
 import click
 
-from trued.common import drift, fs, manifest, state, ui
-from trued.common.layout import RepoLayout
-from trued.common.pacman import restore_from_pacman
+from trued.lib import drift, fs, manifest, state, ui
+from trued.lib.layout import RepoLayout
+from trued.lib.pacman import restore_from_pacman
 
 
 @click.command()
