@@ -52,7 +52,7 @@ def get_pacman_managed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[
     paths = {"/" + path.rstrip("/") for pkg in localdb.pkgcache for path, _size, _mode in pkg.files}
     return paths
   except pyalpm.error as exc:
-    raise RepoError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
+    raise ConfigError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
 
 
 def get_system_managed(system_tree: set[str]) -> set[str]:
