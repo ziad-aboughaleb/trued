@@ -24,8 +24,8 @@ optdepends=(
   'devtools: build AUR packages in a clean chroot'
   'git: clone AUR package repositories'
 )
-source=()
-sha256sums=()
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
 
 build() {
   rm -rf "$srcdir/dist"
