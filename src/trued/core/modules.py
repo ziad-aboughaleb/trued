@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import trued
 from trued.common import fs, layout
-from trued.common.errors import ModuleError, RepoError
+from trued.common.errors import ConfigError
 from trued.common.system import SystemFacts
 
 
@@ -17,7 +17,7 @@ from trued.common.system import SystemFacts
 class Context:
   app_name: str
   version: str
-  repo_root: Path
+  repo_root: str
   user: str
   hostname: str
   cpu_vendor: str
@@ -36,35 +36,36 @@ class ModuleConfig:
   post_hooks: list[str] = field(default_factory=list)
 
 
-def _execute_module(path: Path, rel: Path) -> Any:
-  mod_name = "trued_user_module_" + "_".join(rel.with_suffix("").parts)
+def _execute_module(path: str, rel: str) -> Any:
+  stem, _ = os.path.splitext(rel)
+  mod_name = "trued_user_module_" + stem.replace(os.sep, "_")
   spec = importlib.util.spec_from_file_location(mod_name, path)
   if spec is None or spec.loader is None:
-    raise ModuleError(f"Cannot load module: {rel}")
+    raise ConfigError(f"Cannot load module: {rel}")
 
   module = importlib.util.module_from_spec(spec)
   try:
     spec.loader.exec_module(module)
-  except ModuleError:
+  except ConfigError:
     raise
   except Exception as exc:
-    raise ModuleError(f"Failed executing module {rel}: {exc}") from exc
+    raise ConfigError(f"Failed executing module {rel}: {exc}") from exc
   return module
 
 
-def _str_list(rel: Path, key: str, value: Any) -> list[str]:
+def _str_list(rel: str, key: str, value: Any) -> list[str]:
   if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set)):
-    raise ModuleError(f"Module {rel}: {key} must be a list, tuple, or set")
+    raise ConfigError(f"Module {rel}: {key} must be a list, tuple, or set")
   items = [s.strip() for s in value if isinstance(s, str) and s.strip()]
   if len(items) != len(value):
-    raise ModuleError(f"Module {rel}: {key} entries must be non-empty strings")
+    raise ConfigError(f"Module {rel}: {key} entries must be non-empty strings")
   return items
 
 
 def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleConfig:
   modules_dir = repo_layout.modules_dir
-  if not modules_dir.is_dir():
-    raise RepoError(f"Missing modules directory: {modules_dir}")
+  if not os.path.isdir(modules_dir):
+    raise ConfigError(f"Missing modules directory: {modules_dir}")
 
   ctx = Context(
     app_name=trued.__app_name__,
@@ -78,9 +79,13 @@ def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleCo
   )
 
   config = ModuleConfig()
-  for module_path in sorted(fs.scan(modules_dir, apply_ignores=False, include_dirs=False)):
-    rel = module_path.relative_to(modules_dir)
-    if module_path.suffix != ".py" or any(p.startswith("_") for p in rel.parts) or not module_path.is_file():
+  for module_path in sorted(fs.get_system_tree(modules_dir)):
+    rel = os.path.relpath(module_path, modules_dir)
+    if (
+      not module_path.endswith(".py")
+      or any(p.startswith("_") for p in rel.split(os.sep))
+      or not os.path.isfile(module_path)
+    ):
       continue
 
     mod = _execute_module(module_path, rel)
@@ -97,10 +102,10 @@ def load_modules(repo_layout: layout.RepoLayout, facts: SystemFacts) -> ModuleCo
       config.post_hooks.extend(_str_list(rel, "POST_HOOKS", v))
     if (v := getattr(mod, "CHANGE_HOOKS", None)) is not None:
       if not isinstance(v, dict):
-        raise ModuleError(f"Module {rel}: CHANGE_HOOKS must be a dict of path -> hooks")
+        raise ConfigError(f"Module {rel}: CHANGE_HOOKS must be a dict of path -> hooks")
       for path, hooks in v.items():
         if not isinstance(path, str) or not path.strip():
-          raise ModuleError(f"Module {rel}: CHANGE_HOOKS keys must be non-empty strings")
+          raise ConfigError(f"Module {rel}: CHANGE_HOOKS keys must be non-empty strings")
         config.change_hooks.setdefault(path.strip(), []).extend(_str_list(rel, f"CHANGE_HOOKS[{path!r}]", hooks))
 
   return config

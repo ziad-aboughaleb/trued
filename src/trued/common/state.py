@@ -74,6 +74,7 @@ def save_state(repo_layout: RepoLayout) -> str:
   data.setdefault("home", [])
   data.setdefault("drift", [])
   _write_state(data)
+  sync_state(repo_layout)
   return repo_layout.root
 
 

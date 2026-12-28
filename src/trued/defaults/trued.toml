@@ -1,31 +1,54 @@
-# trued.toml — Repository manifest for trued
-# All sections and keys are optional.
+# trued.toml — Repository manifest configuration
+#
+# All sections are optional and default to empty.
+# Paths under [freeze] and [modes] must be relative to the repo root,
+# start with one of the managed directories (files/ or home/), and must
+# not contain glob characters (*, ?, []).
 
 [config]
-# Default target user for resolving home/ paths.
-# user = "username"
+# General repository settings (key = value).
+
 
 [freeze]
-# Relative paths inside files/ or home/ that trued should keep frozen
-# (no globs, no "..", no leading slash).
-# paths = [
-#   "files/etc/locale.gen",
-#   "home/.config/hypr/monitors.conf",
-# ]
+# Repo-relative paths to lock from syncing/modification.
+# Rules:
+#   - Must start with "files/" or "home/"
+#   - No glob characters (*, ?, [])
+#   - No duplicate entries
+#   - No ".." path traversal
+paths = [
+  # "files/etc/fstab",
+  # "home/.ssh/config",
+]
 
-[ignore]
-# Custom absolute glob patterns under /etc or /usr/local to exclude from
-# scanning and deletion, layered on top of built-in system and pacman ignores.
-# paths = [
-#   "/etc/wireguard/*.conf",
-#   "/etc/cron.d/local-*",
-#   "/usr/local/share/custom-cache/*",
-# ]
 
 [modes]
-# Explicit octal file permissions (3- or 4-digit string) for managed paths
-# inside files/ or home/. Allowed: 0400, 0440, 0444, 0600, 0640, 0644, 0660,
-# 0664, 0666, 0700, 0750, 0755, 0770, 0775, 0777, 1777.
-# "files/etc/shadow-override" = "0600"
-# "files/usr/local/bin/my-tool" = "0755"
-# "home/.ssh/config" = "0600"
+# Explicit octal permission overrides for managed files.
+# Format: "<repo-relative-path>" = "<3- or 4-digit octal string>"
+# Rules:
+#   - Must start with "files/" or "home/"
+#   - No glob characters (*, ?, [])
+#   - No duplicate entries
+#   - Allowed modes:
+#       0400, 0440, 0444,
+#       0600, 0640, 0644, 0660, 0664, 0666,
+#       0700, 0750, 0755, 0770, 0775, 0777,
+#       1777
+#   - 3-digit modes are zero-padded to 4 digits (e.g. "600" -> "0600")
+#
+# "home/.ssh/id_ed25519" = "0600"
+# "files/etc/shadow" = "0640"
+# "files/usr/local/bin/my-script" = "0755"
+
+
+[ignore]
+# Absolute glob patterns to exclude from drift detection.
+# Rules:
+#   - Must start with "/"
+#   - No ".." path traversal
+#   - No duplicate entries
+#   - Trailing slashes are stripped automatically
+paths = [
+  # "/etc/custom-cache/*",
+  # "/usr/local/share/generated",
+]
