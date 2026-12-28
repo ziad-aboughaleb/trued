@@ -1,0 +1,58 @@
+# trued.toml - Repository manifest configuration
+#
+# All sections are optional and default to empty.
+# Paths under [freeze] and [modes] must be relative to the repo root,
+# start with one of the managed directories (files/ or home/), and must
+# not contain glob characters (*, ?, []).
+
+[config]
+# General repository settings (key = value).
+# Accepted keys:
+#   default_user = "<username>"  # Non-root target user (overrides SUDO_USER; overridden by -u/--user)
+# default_user = "ziad"
+
+
+[freeze]
+# Repo-relative paths to lock from syncing/modification.
+# Rules:
+#   - Must start with "files/" or "home/"
+#   - No glob characters (*, ?, [])
+#   - No duplicate entries
+#   - No ".." path traversal
+paths = [
+  # "files/etc/fstab",
+  # "home/.ssh/config",
+  "files/boot/limine.conf",
+]
+
+
+[modes]
+# Explicit octal permission overrides for managed files.
+# Format: "<repo-relative-path>" = "<3- or 4-digit octal string>"
+# Rules:
+#   - Must start with "files/" or "home/"
+#   - No glob characters (*, ?, [])
+#   - No duplicate entries
+#   - Allowed modes:
+#       0400, 0440, 0444,
+#       0600, 0640, 0644, 0660, 0664, 0666,
+#       0700, 0750, 0755, 0770, 0775, 0777,
+#       1777
+#   - 3-digit modes are zero-padded to 4 digits (e.g. "600" -> "0600")
+#
+# "home/.ssh/id_ed25519" = "0600"
+# "files/etc/shadow" = "0640"
+# "files/usr/local/bin/my-script" = "0755"
+"files/boot/limine.conf" = "0755"
+
+[ignore]
+# Absolute glob patterns to exclude from drift detection.
+# Rules:
+#   - Must start with "/"
+#   - No ".." path traversal
+#   - No duplicate entries
+#   - Trailing slashes are stripped automatically
+paths = [
+  # "/etc/custom-cache/*",
+  # "/usr/local/share/generated",
+]

@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import os
-from importlib import resources
 
 import click
 
-from trued.common import fs, layout, state, ui
+from trued.common import fs, layout, manifest, state, ui
 from trued.common.errors import ConfigError, SystemIOError
-
-_DEFAULT_MANIFEST = resources.files("trued.defaults").joinpath("trued.toml")
 
 
 @click.command()
@@ -63,11 +60,7 @@ def init_cmd(click_ctx: click.Context, dry_run: bool, path: str) -> None:
   if not os.path.lexists(repo_layout.manifest):
     ui.step("write", repo_layout.manifest, dry_run=effective_dry_run)
     if not effective_dry_run:
-      try:
-        fs.write_text(repo_layout.manifest, _DEFAULT_MANIFEST.read_text(encoding="utf-8"))
-        fs.set_metadata(repo_layout.manifest, owner=user, group=user)
-      except SystemIOError as exc:
-        raise ConfigError(f"Failed to write manifest {repo_layout.manifest}: {exc}") from exc
+      manifest.create_default_manifest(repo_layout)
 
   if not effective_dry_run:
     try:

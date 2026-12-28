@@ -73,13 +73,20 @@ def write_text(path: str, content: str, *, mode: int = 0o644) -> None:
     raise SystemIOError(f"Failed to write {target}: {exc}") from exc
 
 
-def copy(src: str, dst: str, *, chunk_size: int = 65536) -> None:
-  """Copy a file, symlink, or directory tree without following symlinks."""
+def copy(
+  src: str,
+  dst: str,
+  *,
+  chunk_size: int = 65536,
+  preserve_symlinks: bool = True,
+) -> None:
+  """Copy a file, symlink, or directory tree."""
   src_path = normalize_path(src)
   dst_path = normalize_path(dst)
+  open_flags = os.O_RDONLY | (os.O_NOFOLLOW if preserve_symlinks else 0)
 
   def _copy_file(src_file_path: str, dst_file_path: str) -> None:
-    with os.fdopen(os.open(src_file_path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src_file:
+    with os.fdopen(os.open(src_file_path, open_flags), "rb") as src_file:
       if os.path.islink(dst_file_path):
         os.unlink(dst_file_path)
       with os.fdopen(
@@ -90,7 +97,7 @@ def copy(src: str, dst: str, *, chunk_size: int = 65536) -> None:
           dst_file.write(chunk)
 
   try:
-    src_stat = os.lstat(src_path)
+    src_stat = os.lstat(src_path) if preserve_symlinks else os.stat(src_path)
   except OSError as exc:
     raise SystemIOError(f"Source does not exist: {src_path}") from exc
 
@@ -104,7 +111,7 @@ def copy(src: str, dst: str, *, chunk_size: int = 65536) -> None:
       shutil.copytree(
         src_path,
         dst_path,
-        symlinks=True,
+        symlinks=preserve_symlinks,
         copy_function=_copy_file,
         dirs_exist_ok=True,
       )

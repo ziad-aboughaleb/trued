@@ -1,78 +1,73 @@
-"""Pull command: copy system or home files (and symlinks) into the trued repository."""
+"""Pull command: copy a system file into the repo and optionally record it in the manifest."""
 
 from __future__ import annotations
 
 import os
-import shutil
-from pathlib import Path
+import stat
 
 import click
 
-from trued.common import layout, ui
-from trued.common.errors import RepoError
+from trued.common import fs, manifest, state, ui
+from trued.common.errors import PathError
+from trued.common.layout import RepoLayout
 
 
-def _pull_entry(src: Path, layout: layout.RepoLayout, *, dry_run: bool, force: bool) -> bool:
-  """Copy a single file or preserve a symlink from the system into the repo."""
-  dest = layout.system_to_repo(src)
-  exists = dest.exists() or dest.is_symlink()
-
-  if exists and not force:
-    ui.warn(f"Skipping existing entry (use --force to overwrite): {dest}")
-    return False
-
-  if src.is_symlink():
-    link_target = src.readlink()
-    if dry_run:
-      ui.step("link", f"{src} -> {dest} ({link_target})", dry_run=True)
-      return True
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if exists:
-      dest.unlink()
-    dest.symlink_to(link_target)
-    ui.step("link", f"{src} -> {dest} ({link_target})")
-    return True
-
-  if dry_run:
-    ui.step("pull", f"{src} -> {dest}", dry_run=True)
-    return True
-
-  dest.parent.mkdir(parents=True, exist_ok=True)
-  if dest.is_symlink():
-    dest.unlink()
-  shutil.copy2(src, dest)
-  ui.step("pull", f"{src} -> {dest}")
-  return True
-
-
-@click.command("pull")
-@click.argument("targets", nargs=-1, required=True, type=click.Path(path_type=Path))
-@click.option("--dry-run", is_flag=True, help="Show what would be copied without modifying the repo.")
-@click.option("-f", "--force", is_flag=True, help="Overwrite existing files or symlinks in the repo.")
+@click.command()
+@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.argument("path")
+@click.option("--freeze", "-f", is_flag=True, help="Add the path to manifest freeze list.")
+@click.option("--mode", "-m", "save_mode", is_flag=True, help="Save the file mode in the manifest.")
 @click.pass_context
-def pull_cmd(ctx: click.Context, targets: tuple[Path, ...], dry_run: bool, force: bool) -> None:
-  """Copy specified system or home paths into the repository using layout.system_to_repo()."""
-  layout: layout.RepoLayout = ctx.obj["layout"]
-  pulled = 0
-  errors: list[tuple[Path, str]] = []
+def pull_cmd(
+  click_ctx: click.Context,
+  dry_run: bool,
+  path: str,
+  freeze: bool,
+  save_mode: bool,
+) -> None:
+  """Pull a file from the system into the repository."""
+  obj = click_ctx.obj or {}
+  effective_dry_run = bool(dry_run or obj.get("dry_run", False))
+  repo_layout: RepoLayout = obj["layout"]
+  repo_manifest: manifest.Manifest = obj["manifest"]
 
-  for raw_target in targets:
-    # Keep symlinks intact instead of resolving them to their target
-    target = Path(os.path.abspath(raw_target.expanduser()))
-    if not (target.exists() or target.is_symlink()):
-      errors.append((target, "Path does not exist"))
-      continue
+  src = os.path.abspath(path)
+  if not os.path.lexists(src):
+    raise PathError(f"Path does not exist: {src}")
+  if not os.path.exists(src):
+    raise PathError(f"Broken symlink: {src}")
 
-    entries = list(layout.fast_scan(target)) if target.is_dir() and not target.is_symlink() else [target]
+  dst = repo_layout.to_repo_path(src)
+  rel_dst = os.path.relpath(dst, repo_layout.root)
+  st = os.stat(src)
+  mode_oct = oct(stat.S_IMODE(st.st_mode))[2:].zfill(4)
+  default_mode = "0755" if stat.S_ISDIR(st.st_mode) else "0644"
+  is_default = mode_oct == default_mode
 
-    for entry in entries:
-      try:
-        if _pull_entry(entry, layout, dry_run=dry_run, force=force):
-          pulled += 1
-      except (OSError, RepoError) as exc:
-        errors.append((entry, str(exc)))
+  ui.step("pull", f"{src} -> {dst}", dry_run=effective_dry_run)
+  if freeze:
+    ui.step("freeze", rel_dst, dry_run=effective_dry_run)
+    if save_mode:
+      ui.step("mode", f"{rel_dst} = {mode_oct}", dry_run=effective_dry_run)
+    elif not is_default and rel_dst not in repo_manifest.modes:
+      ui.warn(f"Non-default mode {mode_oct} for {rel_dst} — add it to [modes] or re-run with --mode.")
 
-  verb = "Would pull" if dry_run else "Pulled"
-  ui.info(f"{verb}: {pulled} item(s).")
-  for path, msg in errors:
-    ui.warn(f"Failed to pull {path}: {msg}")
+  if effective_dry_run:
+    ui.info("Dry run complete - no changes applied.")
+    return
+
+  fs.copy(src, dst, preserve_symlinks=False)
+  fs.set_metadata(dst, owner=repo_layout.user, group=repo_layout.user)
+
+  if freeze or save_mode:
+    manifest.update_manifest(
+      repo_layout,
+      freeze_path=rel_dst if freeze else None,
+      mode_entry=(rel_dst, mode_oct) if save_mode else None,
+    )
+    if freeze:
+      ui.ok(f"Added {rel_dst} to freeze.")
+    if save_mode:
+      ui.ok(f"Saved mode {mode_oct} for {rel_dst}.")
+
+  state.sync_state(repo_layout)
