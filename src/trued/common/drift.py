@@ -5,9 +5,7 @@ import re
 from collections.abc import Sequence
 from fnmatch import translate
 
-import pyalpm
-
-from trued.common.errors import RepoError
+from trued.common.fs import get_system_tree
 
 RUNTIME_DIRS = (
   "/proc",
@@ -22,37 +20,6 @@ RUNTIME_DIRS = (
   "/srv",
   "/.snapshots",
 )
-
-
-def get_system_tree(root: str = "/", exclude: Sequence[str] = ()) -> set[str]:
-  root = root.rstrip("/") or "/"
-  excluded = {os.path.expanduser(p).rstrip("/") or "/" for p in exclude}
-  paths: set[str] = set()
-  stack: list[str] = [root]
-
-  while stack:
-    current = stack.pop()
-    try:
-      with os.scandir(current) as it:
-        for entry in it:
-          if entry.path in excluded:
-            continue
-          paths.add(entry.path)
-          if entry.is_dir(follow_symlinks=False):
-            stack.append(entry.path)
-    except OSError:
-      continue
-
-  return paths
-
-
-def get_pacman_managed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[str]:
-  try:
-    localdb = pyalpm.Handle(root, dbpath).get_localdb()
-    paths = {"/" + path.rstrip("/") for pkg in localdb.pkgcache for path, _size, _mode in pkg.files}
-    return paths
-  except pyalpm.error as exc:
-    raise ConfigError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
 
 
 def get_system_managed(system_tree: set[str]) -> set[str]:
@@ -117,6 +84,15 @@ def get_system_managed(system_tree: set[str]) -> set[str]:
   return paths
 
 
+def get_pacman_managed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[str]:
+  try:
+    localdb = pyalpm.Handle(root, dbpath).get_localdb()
+    paths = {"/" + path.rstrip("/") for pkg in localdb.pkgcache for path, _size, _mode in pkg.files}
+    return paths
+  except pyalpm.error as exc:
+    raise ConfigError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
+
+
 def get_repo_managed(system_tree: set[str], repo_root: str = "/") -> set[str]:
   root = os.path.expanduser(repo_root).rstrip("/")
   prefix = root + "/"
@@ -165,4 +141,3 @@ def get_drift(repo_root: str, user_patterns: Sequence[str]) -> tuple[str, ...]:
       reverse=True,
     )
   )
-

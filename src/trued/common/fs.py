@@ -14,6 +14,28 @@ from trued.common.errors import PathError, SystemIOError
 from trued.common.paths import normalize_path
 
 
+def get_system_tree(root: str = "/", exclude: Sequence[str] = ()) -> set[str]:
+  root = root.rstrip("/") or "/"
+  excluded = {os.path.expanduser(p).rstrip("/") or "/" for p in exclude}
+  paths: set[str] = set()
+  stack: list[str] = [root]
+
+  while stack:
+    current = stack.pop()
+    try:
+      with os.scandir(current) as it:
+        for entry in it:
+          if entry.path in excluded:
+            continue
+          paths.add(entry.path)
+          if entry.is_dir(follow_symlinks=False):
+            stack.append(entry.path)
+    except OSError:
+      continue
+
+  return paths
+
+
 def read_text(path: str) -> str:
   """Read UTF-8 text from a regular file without following symlinks."""
   target = normalize_path(path)

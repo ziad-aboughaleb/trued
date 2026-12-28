@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 from trued import __app_name__
 from trued.common import fs
-from trued.common.drift import get_system_tree
 from trued.common.errors import ConfigError, SystemIOError
+from trued.common.fs import get_system_tree
 from trued.common.layout import RepoLayout
 
 STATE_DIR = os.path.join("/var/lib", __app_name__)
