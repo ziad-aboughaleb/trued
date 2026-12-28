@@ -24,25 +24,22 @@ optdepends=(
   'devtools: build AUR packages in a clean chroot'
   'git: clone AUR package repositories'
 )
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('be68995f6756ed83ea8299e7048dffc211d3a01eca579ba521c3c878c197e4fa')
+source=()
+sha256sums=()
 
 build() {
-  cd "$pkgname-$pkgver"
-  python -m build --wheel --no-isolation
+  python -m build --wheel --no-isolation -o "$srcdir/dist" "$startdir"
 }
 
 check() {
-  cd "$pkgname-$pkgver"
-  python -m installer --destdir=test-env dist/*.whl
+  python -m installer --destdir="$srcdir/test-env" "$srcdir"/dist/*.whl
   local site_packages
   site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
-  PYTHONPATH="$PWD/test-env/$site_packages" pytest
+  PYTHONPATH="$srcdir/test-env/$site_packages" pytest "$startdir"
 }
 
 package() {
-  cd "$pkgname-$pkgver"
-  python -m installer --destdir="$pkgdir" dist/*.whl
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  python -m installer --destdir="$pkgdir" "$srcdir"/dist/*.whl
+  install -Dm644 "$startdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

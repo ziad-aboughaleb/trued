@@ -76,6 +76,8 @@ def get_system_managed(system_tree: set[str]) -> set[str]:
     "/etc/ld.so.cache",
     "/usr/lib/locale/locale-archive",
     "/usr/lib/udev/hwdb.bin",
+    "/usr/share/icons/*/icon-theme.cache",
+    "/usr/share/glib-2.0/schemas/gschemas.compiled",
   )
 
   regexes: list[str] = []
