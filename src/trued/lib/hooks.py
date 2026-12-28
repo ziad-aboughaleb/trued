@@ -28,6 +28,14 @@ def _resolve_pair(target: str, repo_layout: RepoLayout) -> tuple[str, str]:
 
 def _files_differ(repo_path: str, sys_path: str) -> bool:
   """Check whether sys_path differs from repo_path or is missing."""
+  if not os.path.lexists(repo_path):
+    return False
+  if os.path.isdir(repo_path) and not os.path.islink(repo_path):
+    return any(
+      not (os.path.isdir(r) and not os.path.islink(r))
+      and _files_differ(r, os.path.join(sys_path, os.path.relpath(r, repo_path)))
+      for r in fs.get_system_tree(repo_path)
+    )
   if not os.path.lexists(sys_path):
     return True
   if os.path.islink(sys_path) or os.path.islink(repo_path):

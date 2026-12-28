@@ -133,19 +133,27 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
     return
 
   synced_count = 0
-  if file_pairs and _confirm(f"Sync {len(file_pairs)} file(s)?"):
-    for repo_path, sys_path in file_pairs:
-      if os.path.islink(sys_path):
-        os.unlink(sys_path)
-      fs.copy(repo_path, sys_path)
-      rel = os.path.relpath(repo_path, repo_layout.root)
-      if rel in repo_manifest.modes:
-        fs.set_metadata(sys_path, mode=int(repo_manifest.modes[rel], 8))
-      if sys_path.startswith(repo_layout.user_home + os.sep):
-        fs.set_metadata(sys_path, owner=repo_layout.user, group=repo_layout.user)
-      else:
-        fs.set_metadata(sys_path, owner="root", group="root")
-      synced_count += 1
+  files_synced = False
+  if file_pairs:
+    prompt = (
+      f"Sync {len(file_pairs)} file(s) and run {len(pending_change_hooks)} change hook(s)?"
+      if pending_change_hooks
+      else f"Sync {len(file_pairs)} file(s)?"
+    )
+    if _confirm(prompt):
+      for repo_path, sys_path in file_pairs:
+        if os.path.islink(sys_path):
+          os.unlink(sys_path)
+        fs.copy(repo_path, sys_path)
+        rel = os.path.relpath(repo_path, repo_layout.root)
+        if rel in repo_manifest.modes:
+          fs.set_metadata(sys_path, mode=int(repo_manifest.modes[rel], 8))
+        if sys_path.startswith(repo_layout.user_home + os.sep):
+          fs.set_metadata(sys_path, owner=repo_layout.user, group=repo_layout.user)
+        else:
+          fs.set_metadata(sys_path, owner="root", group="root")
+        synced_count += 1
+      files_synced = True
 
   if (missing_native or missing_aur) and _confirm(f"Install {len(missing_native) + len(missing_aur)} package(s)?"):
     packages.install(mod_cfg.packages, user=repo_layout.user, dry_run=False)
@@ -163,7 +171,9 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
   if usr_disable and _confirm(f"Disable {len(usr_disable)} user unit(s)?"):
     units.disable(usr_disable, scope="user", now=False, dry_run=False)
 
-  if pending_change_hooks and _confirm(f"Run {len(pending_change_hooks)} change hook(s)?"):
+  if pending_change_hooks and (
+    files_synced or (not file_pairs and _confirm(f"Run {len(pending_change_hooks)} change hook(s)?"))
+  ):
     for cmd, err in hooks.run_hooks(pending_change_hooks, dry_run=False):
       ui.error(f"Change hook failed ({cmd}): {err}")
 
