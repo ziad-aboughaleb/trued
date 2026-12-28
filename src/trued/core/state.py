@@ -3,71 +3,73 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 from trued import __app_name__
 from trued.common import fs
-from trued.common.errors import FileError, RepoError, StateError
+from trued.common.drift import get_system_tree
+from trued.common.errors import ConfigError, SystemIOError
 from trued.common.layout import RepoLayout
 
-STATE_DIR = Path("/var/lib") / __app_name__
-STATE_FILE = STATE_DIR / "state.json"
+STATE_DIR = os.path.join("/var/lib", __app_name__)
+STATE_FILE = os.path.join(STATE_DIR, "state.json")
 
 
 @dataclass(frozen=True)
 class RepoState:
-  repo_path: Path
-  files: set[Path]
-  home: set[Path]
-  drift: set[Path]
+  repo_path: str
+  files: set[str]
+  home: set[str]
+  drift: set[str]
 
 
 def _read_state() -> dict[str, object]:
-  if not fs.exists(STATE_FILE):
+  if not os.path.lexists(STATE_FILE):
     return {}
   try:
     data = json.loads(fs.read_text(STATE_FILE))
-  except (FileError, json.JSONDecodeError) as exc:
-    raise StateError(f"Failed to read state file {STATE_FILE}: {exc}") from exc
+  except (SystemIOError, json.JSONDecodeError) as exc:
+    raise ConfigError(f"Failed to read state file {STATE_FILE}: {exc}") from exc
   if not isinstance(data, dict):
-    raise StateError(f"Invalid state file format in {STATE_FILE}")
+    raise ConfigError(f"Invalid state file format in {STATE_FILE}")
   return data
 
 
 def _write_state(data: dict[str, object]) -> None:
   try:
     fs.write_text(STATE_FILE, json.dumps(data, indent=2) + "\n")
-  except FileError as exc:
-    raise StateError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
+  except SystemIOError as exc:
+    raise ConfigError(f"Failed to write state file {STATE_FILE}: {exc}") from exc
 
 
-def _read_path_set(data: dict[str, object], key: str) -> set[Path]:
+def _read_path_set(data: dict[str, object], key: str) -> set[str]:
   raw = data.get(key, [])
   if not isinstance(raw, list):
     return set()
-  return {Path(item) for item in raw if isinstance(item, str)}
+  return {item for item in raw if isinstance(item, str)}
 
 
 def _scan_declared(
   repo_layout: RepoLayout,
-  source_dir: Path,
+  source_dir: str,
   *,
-  globs: Sequence[str] | None = None,
-) -> set[Path]:
-  if not source_dir.is_dir():
+  exclude: Sequence[str] = (),
+) -> set[str]:
+  if not os.path.isdir(source_dir):
     return set()
   return {
     repo_layout.to_system_path(entry)
-    for entry in fs.scan(source_dir, globs=globs, apply_ignores=False, include_dirs=False)
+    for entry in get_system_tree(source_dir, exclude=exclude)
+    if not os.path.isdir(entry) or os.path.islink(entry)
   }
 
 
-def save_state(repo_layout: RepoLayout) -> Path:
+def save_state(repo_layout: RepoLayout) -> str:
   """Persist repo root path and initialize default tracking keys in STATE_FILE."""
   data = _read_state()
-  data["repo_path"] = repo_layout.root.as_posix()
+  data["repo_path"] = repo_layout.root
   data.setdefault("files", [])
   data.setdefault("home", [])
   data.setdefault("drift", [])
@@ -80,9 +82,9 @@ def load_state() -> RepoState:
   data = _read_state()
   saved = data.get("repo_path")
   if not isinstance(saved, str) or not saved.strip():
-    raise StateError("Repository not initialized")
+    raise ConfigError("Repository not initialized")
   return RepoState(
-    repo_path=Path(saved.strip()),
+    repo_path=saved.strip(),
     files=_read_path_set(data, "files"),
     home=_read_path_set(data, "home"),
     drift=_read_path_set(data, "drift"),
@@ -92,14 +94,14 @@ def load_state() -> RepoState:
 def sync_state(
   repo_layout: RepoLayout,
   *,
-  globs: Sequence[str] | None = None,
-) -> dict[str, set[Path]]:
+  exclude: Sequence[str] = (),
+) -> dict[str, set[str]]:
   """Update managed files and move entries removed from repo (but still on disk) to drift."""
-  if not repo_layout.files_dir.is_dir():
-    raise RepoError(f"Missing files directory: {repo_layout.files_dir}")
+  if not os.path.isdir(repo_layout.files_dir):
+    raise ConfigError(f"Missing files directory: {repo_layout.files_dir}")
 
-  declared_files = _scan_declared(repo_layout, repo_layout.files_dir, globs=globs)
-  declared_home = _scan_declared(repo_layout, repo_layout.home_dir, globs=globs)
+  declared_files = _scan_declared(repo_layout, repo_layout.files_dir, exclude=exclude)
+  declared_home = _scan_declared(repo_layout, repo_layout.home_dir, exclude=exclude)
   all_declared = declared_files | declared_home
 
   data = _read_state()
@@ -108,12 +110,12 @@ def sync_state(
   current_drift = _read_path_set(data, "drift")
 
   removed_from_repo = (current_files | current_home | current_drift) - all_declared
-  updated_drift = {p for p in removed_from_repo if fs.exists(p)}
+  updated_drift = {p for p in removed_from_repo if os.path.lexists(p)}
 
   if declared_files != current_files or declared_home != current_home or updated_drift != current_drift:
-    data["files"] = sorted(p.as_posix() for p in declared_files)
-    data["home"] = sorted(p.as_posix() for p in declared_home)
-    data["drift"] = sorted(p.as_posix() for p in updated_drift)
+    data["files"] = sorted(declared_files)
+    data["home"] = sorted(declared_home)
+    data["drift"] = sorted(updated_drift)
     _write_state(data)
 
   return {"files": declared_files, "home": declared_home, "drift": updated_drift}
