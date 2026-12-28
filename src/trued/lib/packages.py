@@ -9,13 +9,18 @@ import tempfile
 from collections.abc import Iterable
 
 import pyalpm
-
 from trued.lib import runner
 from trued.lib.errors import CommandError
 
 CHROOT_DIR = "/var/lib/archbuild/trued-chroot"
 AUR_URL = "https://aur.archlinux.org/{pkg}.git"
 _AUR_PKG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9@._+-]*$")
+_AUR_TOOLS = {
+  "git": "git",
+  "mkarchroot": "devtools",
+  "arch-nspawn": "devtools",
+  "makechrootpkg": "devtools",
+}
 
 
 def split_packages(packages: Iterable[str]) -> tuple[list[str], list[str]]:
@@ -68,6 +73,16 @@ def list_missing(declared: Iterable[str]) -> tuple[list[str], list[str]]:
 def list_extra(declared: Iterable[str]) -> list[str]:
   """Return sorted package names (without `aur:` prefix) installed explicitly but not declared."""
   return sorted(pkg.removeprefix("aur:") for pkg in list_installed() - set(declared))
+
+
+def _require_aur_tools() -> None:
+  """Raise CommandError if optional AUR build tools are missing from PATH."""
+  missing_pkgs = sorted({pkg for cmd, pkg in _AUR_TOOLS.items() if shutil.which(cmd) is None})
+  if missing_pkgs:
+    raise CommandError(
+      f"Missing optional dependencies for AUR packages: {', '.join(missing_pkgs)}. "
+      f"Install them with: sudo pacman -S {' '.join(missing_pkgs)}"
+    )
 
 
 def _ensure_chroot(chroot_dir: str, *, dry_run: bool) -> None:
@@ -142,6 +157,7 @@ def install(
     runner.run(["pacman", "-S", "--needed", "--noconfirm", *missing_native], dry_run=dry_run)
 
   if missing_aur:
+    _require_aur_tools()
     _ensure_chroot(chroot_dir, dry_run=dry_run)
     for pkg in missing_aur:
       _build_and_install_aur(pkg, chroot_dir, user=user, dry_run=dry_run)
