@@ -42,7 +42,7 @@ Required directories: `files/`, `home/`, and `modules/`.
   - Registers sync databases from `/etc/pacman.conf` via `pyalpm`.
   - Explicitly installed packages (`PKG_REASON_EXPLICIT`) not present in any sync DB are prefixed with `aur:`.
   - Missing native packages install via `pacman -S --needed --noconfirm`.
-  - Missing `aur:` packages verify `git`, `mkarchroot`, `arch-nspawn`, and `makechrootpkg` exist in `PATH`, ensure `/var/lib/archbuild/trued-chroot`, build via `makechrootpkg -c -r`, and install via `pacman -U --needed --noconfirm`.
+  - Missing `aur:` packages verify `git`, `mkarchroot`, `arch-nspawn`, and `makechrootpkg` exist in `PATH`, ensure `/var/lib/archbuild/trued-chroot`, build via `makechrootpkg -c -r` (with `SUDO_USER` set to the resolved target user), and install via `pacman -U --needed --noconfirm`.
   - Extra packages remove via `pacman -Rns --noconfirm`.
 - **Units:**
   - System units use `systemctl`; user units use `systemctl --global`.
