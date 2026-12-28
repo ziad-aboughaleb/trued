@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from trued import __app_name__
@@ -51,17 +50,12 @@ def _read_path_set(data: dict[str, object], key: str) -> set[str]:
   return {item for item in raw if isinstance(item, str)}
 
 
-def _scan_declared(
-  repo_layout: RepoLayout,
-  source_dir: str,
-  *,
-  exclude: Sequence[str] = (),
-) -> set[str]:
+def _scan_declared(repo_layout: RepoLayout, source_dir: str) -> set[str]:
   if not os.path.isdir(source_dir):
     return set()
   return {
     repo_layout.to_system_path(entry)
-    for entry in get_system_tree(source_dir, exclude=exclude)
+    for entry in get_system_tree(source_dir)
     if not os.path.isdir(entry) or os.path.islink(entry)
   }
 
@@ -92,17 +86,13 @@ def load_state() -> RepoState:
   )
 
 
-def sync_state(
-  repo_layout: RepoLayout,
-  *,
-  exclude: Sequence[str] = (),
-) -> dict[str, set[str]]:
+def sync_state(repo_layout: RepoLayout) -> dict[str, set[str]]:
   """Update managed files and move entries removed from repo (but still on disk) to drift."""
   if not os.path.isdir(repo_layout.files_dir):
     raise ConfigError(f"Missing files directory: {repo_layout.files_dir}")
 
-  declared_files = _scan_declared(repo_layout, repo_layout.files_dir, exclude=exclude)
-  declared_home = _scan_declared(repo_layout, repo_layout.home_dir, exclude=exclude)
+  declared_files = _scan_declared(repo_layout, repo_layout.files_dir)
+  declared_home = _scan_declared(repo_layout, repo_layout.home_dir)
   all_declared = declared_files | declared_home
 
   data = _read_state()

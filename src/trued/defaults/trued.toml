@@ -1,4 +1,4 @@
-# trued.toml — Repository manifest configuration
+# trued.toml - Repository manifest configuration
 #
 # All sections are optional and default to empty.
 # Paths under [freeze] and [modes] must be relative to the repo root,

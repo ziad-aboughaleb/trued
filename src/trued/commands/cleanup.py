@@ -26,19 +26,22 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
   pacman_managed = drift.get_pacman_managed()
   live_drift = set(drift.get_drift(repo_layout, user_patterns, include_home=False))
 
-  to_restore: list[str] = []
-  to_warn: list[str] = []
+  to_restore: set[str] = set()
+  to_warn: set[str] = set()
   to_delete: set[str] = set(live_drift)
 
   if repo_state.drift:
     state_check_drift = set(drift.get_drift(repo_layout, user_patterns, include_home=True))
-    for path in sorted(repo_state.drift):
+    for path in repo_state.drift:
       if path in pacman_managed:
-        to_restore.append(path)
+        to_restore.add(path)
       elif path in state_check_drift:
         to_delete.add(path)
       else:
-        to_warn.append(path)
+        to_warn.add(path)
+
+  # Ensure nothing queued for restore or warn is also deleted.
+  to_delete -= to_restore | to_warn
 
   if not to_restore and not to_warn and not to_delete:
     ui.ok("No drift to clean up.")
@@ -46,12 +49,12 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
 
   if to_restore:
     ui.heading("Restore from pacman")
-    for path in to_restore:
+    for path in sorted(to_restore):
       ui.step("restore", path, dry_run=effective_dry_run)
 
   if to_warn:
-    ui.heading("Unmanaged (skipped)")
-    for path in to_warn:
+    ui.heading("Unmanaged (skipped - remove manually if not needed)")
+    for path in sorted(to_warn):
       ui.warn(path)
 
   sorted_delete = sorted(to_delete, key=lambda p: (p.count("/"), p), reverse=True)
@@ -61,7 +64,7 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
       ui.step("delete", path, dry_run=effective_dry_run)
 
   if effective_dry_run:
-    ui.info("Dry run complete — no changes applied.")
+    ui.info("Dry run complete - no changes applied.")
     return
 
   if not to_restore and not sorted_delete:
@@ -72,28 +75,38 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
     ui.info("Aborted.")
     return
 
-  for path in to_restore:
-    restore_from_pacman(path)
+  restored_count = 0
+  if to_restore and ui.confirm(f"Restore {len(to_restore)} pacman-owned path(s)?"):
+    for path in sorted(to_restore):
+      restore_from_pacman(path)
+      restored_count += 1
 
   protected = {"/", repo_layout.root, repo_layout.user_home}
-  deleted_count = 0
+  deleted: set[str] = set()
 
-  for path in sorted_delete:
-    fs.delete(path)
-    deleted_count += 1
-    parent = os.path.dirname(path)
-    while parent and parent not in protected:
-      if parent not in to_delete:
-        break
-      try:
-        if os.listdir(parent):
+  if sorted_delete and ui.confirm(f"Delete {len(sorted_delete)} drift path(s)?"):
+    for path in sorted_delete:
+      if path in deleted:
+        continue
+      fs.delete(path)
+      deleted.add(path)
+      parent = os.path.dirname(path)
+      while parent and parent not in protected and parent not in deleted:
+        if parent not in to_delete:
           break
-      except OSError:
-        break
-      ui.step("rmdir", parent)
-      fs.delete(parent)
-      deleted_count += 1
-      parent = os.path.dirname(parent)
+        try:
+          if os.listdir(parent):
+            break
+        except OSError:
+          break
+        ui.step("rmdir", parent)
+        fs.delete(parent)
+        deleted.add(parent)
+        parent = os.path.dirname(parent)
+
+  if not restored_count and not deleted:
+    ui.info("Aborted.")
+    return
 
   state.sync_state(repo_layout, exclude=user_patterns)
-  ui.ok(f"Restored {len(to_restore)}, warned {len(to_warn)}, deleted {deleted_count}.")
+  ui.ok(f"restored {restored_count}, warned {len(to_warn)}, deleted {len(deleted)}.")

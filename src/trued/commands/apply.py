@@ -143,10 +143,10 @@ def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
   # Single confirmation gate before mutating anything
   if not dry_run and not yes:
     if missing_native or missing_aur or extra_pkgs or sys_enable or sys_disable or usr_enable or usr_disable:
-      ui.info(f"Packages — install: {len(missing_native) + len(missing_aur)}, remove: {len(extra_pkgs)}")
+      ui.info(f"Packages - install: {len(missing_native) + len(missing_aur)}, remove: {len(extra_pkgs)}")
       if extra_pkgs:
         ui.info(f"  remove: {', '.join(extra_pkgs)}")
-      ui.info(f"Units    — enable: {len(sys_enable) + len(usr_enable)}, disable: {len(sys_disable) + len(usr_disable)}")
+      ui.info(f"Units    - enable: {len(sys_enable) + len(usr_enable)}, disable: {len(sys_disable) + len(usr_disable)}")
       if not ui.confirm("Proceed with strict apply (including package/unit changes and cleanup)?", default=False):
         ui.info("Aborted.")
         return
