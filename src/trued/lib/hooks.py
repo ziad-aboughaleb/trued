@@ -36,28 +36,22 @@ def _files_differ(repo_path: str, sys_path: str) -> bool:
   return not fs.equal(sys_path, repo_path)
 
 
-def run_change_hooks(
+def collect_change_hooks(
   change_hooks: Mapping[str, list[str]],
   repo_layout: RepoLayout,
-  *,
-  dry_run: bool = False,
 ) -> list[str]:
-  """Check each hook target against the repo and run commands only for changed files."""
+  """Check hook targets against the repo now and return deduplicated commands to run later."""
   to_run: list[str] = []
   for target, cmds in change_hooks.items():
     repo_path, sys_path = _resolve_pair(target, repo_layout)
     if _files_differ(repo_path, sys_path):
       to_run.extend(cmds)
+  return _dedupe(to_run)
 
-  commands = _dedupe(to_run)
-  for cmd in commands:
+
+def run_hooks(commands: Iterable[str], *, dry_run: bool = False) -> list[str]:
+  """Run hook commands once each in declaration order."""
+  deduped = _dedupe(commands)
+  for cmd in deduped:
     runner.run(["sh", "-c", cmd], dry_run=dry_run)
-  return commands
-
-
-def run_post_hooks(post_hooks: Iterable[str], *, dry_run: bool = False) -> list[str]:
-  """Run post-apply hooks once each in declaration order."""
-  commands = _dedupe(post_hooks)
-  for cmd in commands:
-    runner.run(["sh", "-c", cmd], dry_run=dry_run)
-  return commands
+  return deduped
