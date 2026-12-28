@@ -36,16 +36,20 @@ def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 @click.command()
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("-n", "--dry-run", is_flag=True, help="Preview changes without applying.")
 @click.option("--now", is_flag=True, help="Start/stop systemd system units immediately.")
-@click.option("--force", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
+@click.option("-f", "--force", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts and apply all changes.")
 @click.pass_context
-def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool) -> None:
+def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, yes: bool) -> None:
   """Apply managed files, packages, systemd units, and hooks."""
   obj = click_ctx.obj or {}
   effective_dry_run = bool(dry_run or obj.get("dry_run", False))
   repo_layout: RepoLayout = obj["layout"]
   repo_manifest: manifest.Manifest = obj["manifest"]
+
+  def _confirm(prompt: str) -> bool:
+    return yes or ui.confirm(prompt)
 
   facts = system.detect_facts()
   mod_cfg = modules.load_modules(repo_layout, facts)
@@ -65,8 +69,8 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool) -
   sys_enable, sys_disable = units.diff(mod_cfg.system_units, scope="system")
   usr_enable, usr_disable = units.diff(mod_cfg.user_units, scope="user")
   if force:
-    sys_enable = list(mod_cfg.system_units)
-    usr_enable = list(mod_cfg.user_units)
+    sys_enable = list(dict.fromkeys(mod_cfg.system_units))
+    usr_enable = list(dict.fromkeys(mod_cfg.user_units))
 
   # 2. Preview everything.
   has_changes = any(
@@ -132,7 +136,7 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool) -
 
   # 3. Execute each step with its own confirmation.
   synced_count = 0
-  if file_pairs and ui.confirm(f"Sync {len(file_pairs)} file(s)?"):
+  if file_pairs and _confirm(f"Sync {len(file_pairs)} file(s)?"):
     for repo_path, sys_path in file_pairs:
       if os.path.islink(sys_path):
         os.unlink(sys_path)
@@ -146,27 +150,27 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool) -
         fs.set_metadata(sys_path, owner="root", group="root")
       synced_count += 1
 
-  if (missing_native or missing_aur) and ui.confirm(f"Install {len(missing_native) + len(missing_aur)} package(s)?"):
+  if (missing_native or missing_aur) and _confirm(f"Install {len(missing_native) + len(missing_aur)} package(s)?"):
     packages.install(mod_cfg.packages, user=repo_layout.user, dry_run=False)
 
-  if extra_pkgs and ui.confirm(f"Remove {len(extra_pkgs)} extra package(s)?"):
+  if extra_pkgs and _confirm(f"Remove {len(extra_pkgs)} extra package(s)?"):
     packages.remove(extra_pkgs, dry_run=False)
 
-  if sys_enable and ui.confirm(f"Enable {len(sys_enable)} system unit(s)?"):
+  if sys_enable and _confirm(f"Enable {len(sys_enable)} system unit(s)?"):
     units.enable(sys_enable, scope="system", now=now, dry_run=False)
-  if usr_enable and ui.confirm(f"Enable {len(usr_enable)} user unit(s)?"):
+  if usr_enable and _confirm(f"Enable {len(usr_enable)} user unit(s)?"):
     units.enable(usr_enable, scope="user", now=False, dry_run=False)
 
-  if sys_disable and ui.confirm(f"Disable {len(sys_disable)} system unit(s)?"):
+  if sys_disable and _confirm(f"Disable {len(sys_disable)} system unit(s)?"):
     units.disable(sys_disable, scope="system", now=now, dry_run=False)
-  if usr_disable and ui.confirm(f"Disable {len(usr_disable)} user unit(s)?"):
+  if usr_disable and _confirm(f"Disable {len(usr_disable)} user unit(s)?"):
     units.disable(usr_disable, scope="user", now=False, dry_run=False)
 
-  if pending_change_hooks and ui.confirm(f"Run {len(pending_change_hooks)} change hook(s)?"):
+  if pending_change_hooks and _confirm(f"Run {len(pending_change_hooks)} change hook(s)?"):
     for cmd, err in hooks.run_hooks(pending_change_hooks, dry_run=False):
       ui.error(f"Hook failed: {cmd} ({err})")
 
-  if mod_cfg.post_hooks and ui.confirm(f"Run {len(mod_cfg.post_hooks)} post hook(s)?"):
+  if mod_cfg.post_hooks and _confirm(f"Run {len(mod_cfg.post_hooks)} post hook(s)?"):
     for cmd, err in hooks.run_hooks(mod_cfg.post_hooks, dry_run=False):
       ui.error(f"Post hook failed: {cmd} ({err})")
 

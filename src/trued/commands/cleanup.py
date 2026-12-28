@@ -12,15 +12,19 @@ from trued.lib.pacman import restore_from_pacman
 
 
 @click.command()
-@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("-n", "--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts and apply all changes.")
 @click.pass_context
-def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
+def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
   """Remove stale files and restore pacman-owned ones."""
   obj = click_ctx.obj or {}
   effective_dry_run = bool(dry_run or obj.get("dry_run", False))
   repo_layout: RepoLayout = obj["layout"]
   repo_state: state.RepoState = obj["state"]
   repo_manifest: manifest.Manifest = obj["manifest"]
+
+  def _confirm(prompt: str) -> bool:
+    return yes or ui.confirm(prompt)
 
   user_patterns = repo_manifest.ignore
   pacman_managed = drift.get_pacman_managed()
@@ -71,12 +75,12 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
     ui.ok("Nothing to restore or delete.")
     return
 
-  if not ui.confirm(f"Proceed with restoring {len(to_restore)} and deleting {len(sorted_delete)} path(s)?"):
+  if not _confirm(f"Proceed with restoring {len(to_restore)} and deleting {len(sorted_delete)} path(s)?"):
     ui.info("Aborted.")
     return
 
   restored_count = 0
-  if to_restore and ui.confirm(f"Restore {len(to_restore)} pacman-owned path(s)?"):
+  if to_restore and _confirm(f"Restore {len(to_restore)} pacman-owned path(s)?"):
     for path in sorted(to_restore):
       restore_from_pacman(path)
       restored_count += 1
@@ -84,7 +88,7 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool) -> None:
   protected = {"/", repo_layout.root, repo_layout.user_home}
   deleted: set[str] = set()
 
-  if sorted_delete and ui.confirm(f"Delete {len(sorted_delete)} drift path(s)?"):
+  if sorted_delete and _confirm(f"Delete {len(sorted_delete)} drift path(s)?"):
     for path in sorted_delete:
       if path in deleted:
         continue

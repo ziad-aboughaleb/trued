@@ -88,17 +88,27 @@ def copy(
   def _copy_file(src_file_path: str, dst_file_path: str) -> None:
     if os.path.exists(dst_file_path) and os.path.samefile(src_file_path, dst_file_path):
       return
-    with os.fdopen(os.open(src_file_path, open_flags), "rb") as src_file:
-      src_mode = stat.S_IMODE(os.fstat(src_file.fileno()).st_mode)
-      if os.path.islink(dst_file_path):
-        os.unlink(dst_file_path)
-      with os.fdopen(
-        os.open(dst_file_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600),
-        "wb",
-      ) as dst_file:
-        for chunk in iter(lambda: src_file.read(chunk_size), b""):
-          dst_file.write(chunk)
-        os.fchmod(dst_file.fileno(), src_mode)
+    parent = os.path.dirname(dst_file_path)
+    tmp_path: str | None = None
+    try:
+      with os.fdopen(os.open(src_file_path, open_flags), "rb") as src_file:
+        src_mode = stat.S_IMODE(os.fstat(src_file.fileno()).st_mode)
+        with tempfile.NamedTemporaryFile(
+          mode="wb",
+          dir=parent,
+          prefix=f".{os.path.basename(dst_file_path)}.",
+          suffix=".tmp",
+          delete=False,
+        ) as tmp:
+          tmp_path = tmp.name
+          for chunk in iter(lambda: src_file.read(chunk_size), b""):
+            tmp.write(chunk)
+          os.fchmod(tmp.fileno(), src_mode)
+      os.replace(tmp_path, dst_file_path)
+    except OSError:
+      if tmp_path is not None and os.path.lexists(tmp_path):
+        os.unlink(tmp_path)
+      raise
 
   try:
     src_stat = os.lstat(src_path) if preserve_symlinks else os.stat(src_path)
