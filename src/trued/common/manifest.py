@@ -141,6 +141,8 @@ def load_manifest(repo_layout: RepoLayout) -> Manifest:
   try:
     with open(repo_layout.manifest, encoding="utf-8") as f:
       content = f.read()
+  except FileNotFoundError:
+    return Manifest()
   except OSError as exc:
     raise ConfigError(f"Failed to read manifest {repo_layout.manifest}: {exc}") from exc
 

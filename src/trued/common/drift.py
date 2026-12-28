@@ -5,19 +5,23 @@ import re
 from collections.abc import Sequence
 from fnmatch import translate
 
+import pyalpm
+
+from trued.common.errors import ConfigError
 from trued.common.fs import get_system_tree
+from trued.common.layout import RepoLayout
 
 RUNTIME_DIRS = (
+  "/root",
   "/proc",
   "/sys",
   "/dev",
   "/run",
   "/tmp",
-  "/home",
   "/var",
   "/mnt",
-  "/media",
   "/srv",
+  "/media",
   "/.snapshots",
 )
 
@@ -93,16 +97,11 @@ def get_pacman_managed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[
     raise ConfigError(f"Failed to read pacman database at {dbpath}: {exc}") from exc
 
 
-def get_repo_managed(system_tree: set[str], repo_root: str = "/") -> set[str]:
-  root = os.path.expanduser(repo_root).rstrip("/")
-  prefix = root + "/"
-  paths: set[str] = {root}
-
-  for path in system_tree:
-    if path.startswith(prefix):
-      paths.add(path)
-      paths.add(path[len(root) :])
-
+def get_repo_managed(repo_tree: set[str], repo_layout: RepoLayout) -> set[str]:
+  paths: set[str] = set()
+  for path in repo_tree:
+    paths.add(path)
+    paths.add(repo_layout.to_system_path(path))
   return paths
 
 
@@ -122,15 +121,25 @@ def get_user_managed(system_tree: set[str], user_patterns: Sequence[str]) -> set
   return paths
 
 
-def get_drift(repo_root: str, user_patterns: Sequence[str]) -> tuple[str, ...]:
-  system_tree = get_system_tree(root="/", exclude=RUNTIME_DIRS)
-  repo_tree = get_system_tree(root=os.path.expanduser(repo_root))
+def get_drift(
+  repo_layout: RepoLayout,
+  user_patterns: Sequence[str],
+  include_home: bool = False,
+) -> tuple[str, ...]:
+  exclude = [*RUNTIME_DIRS, repo_layout.root]
+  if not include_home:
+    exclude.append("/home")
+
+  system_tree = get_system_tree(root="/", exclude=exclude)
+  repo_tree = get_system_tree(root=repo_layout.files_dir)
+  if include_home:
+    repo_tree |= get_system_tree(root=repo_layout.home_dir)
 
   paths = (
     system_tree
     - get_pacman_managed()
     - get_system_managed(system_tree)
-    - get_repo_managed(repo_tree, repo_root)
+    - get_repo_managed(repo_tree, repo_layout)
     - get_user_managed(system_tree, user_patterns)
   )
 

@@ -9,26 +9,15 @@ import sys
 import click
 
 from trued import __app_name__, __version__
+from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
 from trued.common import layout, manifest, state, ui
 from trued.common.errors import ConfigError, TruedError
 
 
-def _resolve_user(flag_user: str | None, repo_root: str | None = None) -> str:
-  """Resolve target user: --user flag > manifest config > SUDO_USER."""
-  if flag_user:
-    candidate = flag_user
-  else:
-    manifest_user = None
-    if repo_root is not None:
-      try:
-        tmp_layout = layout.RepoLayout(root=repo_root, user="root", user_home="/root")
-        cfg = manifest.load_manifest(tmp_layout).config
-        manifest_user = cfg.get("default_user")
-      except TruedError:
-        manifest_user = None
-    candidate = manifest_user or os.environ.get("SUDO_USER") or pwd.getpwuid(os.geteuid()).pw_name
-
+def _resolve_user(flag_user: str | None, manifest_user: str | None = None) -> str:
+  """Resolve target user: --user flag > manifest default_user > SUDO_USER."""
+  candidate = flag_user or manifest_user or os.environ.get("SUDO_USER") or pwd.getpwuid(os.geteuid()).pw_name
   if not isinstance(candidate, str) or not candidate or candidate == "root":
     raise ConfigError("Could not determine non-root target user. Pass -u/--user <name>.")
   try:
@@ -79,21 +68,26 @@ def cli(click_ctx: click.Context, flag_user: str | None) -> None:
 
   if click_ctx.invoked_subcommand == "init":
     user = _resolve_user(flag_user)
-    repo_layout, repo_state = None, None
+    repo_layout, repo_state, repo_manifest = None, None, None
   else:
     try:
       repo_root = state.load_state().repo_path
-    except ConfigError:
-      repo_root = None
-    user = _resolve_user(flag_user, repo_root)
+      tmp_layout = layout.RepoLayout(root=repo_root, user="root", user_home="/root")
+      repo_manifest = manifest.load_manifest(tmp_layout)
+    except TruedError:
+      repo_manifest = None
+    manifest_user = repo_manifest.config.get("default_user") if repo_manifest else None
+    user = _resolve_user(flag_user, manifest_user)
     repo_layout, repo_state = _require_repo(user)
 
   click_ctx.obj["layout"] = repo_layout
   click_ctx.obj["state"] = repo_state
+  click_ctx.obj["manifest"] = repo_manifest
   click_ctx.obj["user"] = user
 
 
 cli.add_command(init_cmd, name="init")
+cli.add_command(cleanup_cmd, name="cleanup")
 
 
 def main() -> None:
