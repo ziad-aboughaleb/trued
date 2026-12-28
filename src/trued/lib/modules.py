@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,12 +46,16 @@ def _execute_module(path: str, rel: str) -> Any:
     raise ConfigError(f"Module load failed: cannot load {rel}.")
 
   module = importlib.util.module_from_spec(spec)
+  prev = sys.dont_write_bytecode
+  sys.dont_write_bytecode = True
   try:
     spec.loader.exec_module(module)
   except ConfigError:
     raise
   except Exception as exc:
     raise ConfigError(f"Module execution failed ({rel}): {exc}") from exc
+  finally:
+    sys.dont_write_bytecode = prev
   return module
 
 
