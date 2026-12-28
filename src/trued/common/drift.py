@@ -166,5 +166,3 @@ def get_drift(repo_root: str, user_patterns: Sequence[str]) -> tuple[str, ...]:
     )
   )
 
-
-print(get_drift(repo_root="~/decman-config/files", user_patterns=[]))
