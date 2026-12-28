@@ -11,7 +11,6 @@ import tempfile
 from collections.abc import Sequence
 
 from trued.common.errors import PathError, SystemIOError
-from trued.common.ignores import make_ignore_matcher
 from trued.common.paths import normalize_path
 
 
@@ -115,36 +114,16 @@ def set_metadata(
     raise SystemIOError(f"Failed to set metadata on {target}: {exc}") from exc
 
 
-def delete(
-  path: str,
-  *,
-  globs: Sequence[str] | None = None,
-) -> None:
-  """Delete a file, symlink, or directory tree and prune empty parent dirs."""
+def delete(path: str) -> None:
+  """Delete a file, symlink, or directory tree."""
   target = normalize_path(path)
   if target == os.path.dirname(target):
     raise PathError(f"Refusing to delete root path: {target}")
-
-  is_ignored = make_ignore_matcher(globs=globs)
-  if is_ignored(target):
-    raise PathError(f"Refusing to delete protected path: {target}")
 
   try:
     if os.path.islink(target) or os.path.isfile(target):
       os.unlink(target)
     elif os.path.isdir(target):
       shutil.rmtree(target)
-    else:
-      return
   except OSError as exc:
     raise SystemIOError(f"Failed to delete {target}: {exc}") from exc
-
-  parent = os.path.dirname(target)
-  while parent != os.path.dirname(parent):
-    if is_ignored(parent):
-      break
-    try:
-      os.rmdir(parent)
-    except OSError:
-      break
-    parent = os.path.dirname(parent)
