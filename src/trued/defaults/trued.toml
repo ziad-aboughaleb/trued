@@ -7,6 +7,9 @@
 
 [config]
 # General repository settings (key = value).
+# Accepted keys:
+#   default_user = "<username>"  # Non-root target user (overrides SUDO_USER; overridden by -u/--user)
+# default_user = "ziad"
 
 
 [freeze]
