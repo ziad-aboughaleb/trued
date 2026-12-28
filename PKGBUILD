@@ -25,7 +25,7 @@ optdepends=(
   'git: clone AUR package repositories'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('88acfe57a7dde1b074109a758082c71c649298326b6a90cdf035934dfba552f4')
+sha256sums=('4d56486356597ced7eaef3c04d237faeb627be671807fcf21895c9b690c6e0d5')
 
 build() {
   cd "$pkgname-$pkgver"
