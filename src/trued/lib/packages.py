@@ -30,10 +30,25 @@ def split_packages(packages: Iterable[str]) -> tuple[list[str], list[str]]:
   return sorted(native), sorted(aur)
 
 
+def _register_sync_dbs(handle: pyalpm.Handle, conf_path: str = "/etc/pacman.conf") -> None:
+  """Register all configured sync repositories from pacman.conf."""
+  try:
+    with open(conf_path, encoding="utf-8") as f:
+      for raw in f:
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+          name = line[1:-1].strip()
+          if name and name != "options":
+            handle.register_syncdb(name, 0)
+  except OSError as exc:
+    raise CommandError(f"Failed to read {conf_path}: {exc}") from exc
+
+
 def list_installed(root: str = "/", dbpath: str = "/var/lib/pacman") -> set[str]:
   """Return explicitly installed packages, prefixing foreign (AUR) ones with `aur:`."""
   try:
     handle = pyalpm.Handle(root, dbpath)
+    _register_sync_dbs(handle)
     localdb = handle.get_localdb()
     sync_pkgs = {pkg.name for db in handle.get_syncdbs() for pkg in db.pkgcache}
     return {

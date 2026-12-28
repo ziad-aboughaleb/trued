@@ -6,6 +6,7 @@ import os
 from collections.abc import Iterable, Mapping
 
 from trued.lib import fs, runner
+from trued.lib.errors import CommandError
 from trued.lib.layout import RepoLayout
 
 
@@ -49,9 +50,12 @@ def collect_change_hooks(
   return _dedupe(to_run)
 
 
-def run_hooks(commands: Iterable[str], *, dry_run: bool = False) -> list[str]:
-  """Run hook commands once each in declaration order."""
-  deduped = _dedupe(commands)
-  for cmd in deduped:
-    runner.run(["sh", "-c", cmd], dry_run=dry_run)
-  return deduped
+def run_hooks(commands: Iterable[str], *, dry_run: bool = False) -> list[tuple[str, str]]:
+  """Run each shell hook, continuing on failure. Returns list of (command, error)."""
+  failures: list[tuple[str, str]] = []
+  for cmd in commands:
+    try:
+      runner.run(["sh", "-c", cmd], dry_run=dry_run)
+    except CommandError as exc:
+      failures.append((cmd, str(exc)))
+  return failures

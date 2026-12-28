@@ -9,6 +9,7 @@ import sys
 import click
 
 from trued import __app_name__, __version__
+from trued.commands.apply import apply_cmd
 from trued.commands.cleanup import cleanup_cmd
 from trued.commands.init import init_cmd
 from trued.commands.pull import pull_cmd
@@ -88,6 +89,7 @@ def cli(click_ctx: click.Context, flag_user: str | None) -> None:
   click_ctx.obj["user"] = user
 
 
+cli.add_command(apply_cmd, name="apply")
 cli.add_command(cleanup_cmd, name="cleanup")
 cli.add_command(init_cmd, name="init")
 cli.add_command(pull_cmd, name="pull")

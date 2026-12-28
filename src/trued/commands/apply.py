@@ -1,205 +1,176 @@
-"""Apply command: enforce modules, copy system files, symlink home files, and run hooks."""
+"""Apply command: sync files, packages, systemd units, and hooks."""
 
 from __future__ import annotations
 
-import filecmp
 import os
-import pwd
-import shutil
-from pathlib import Path
 
 import click
 
-from trued.commands.cleanup import cleanup_cmd
-from trued.lib import hooks, layout, modules, packages, system, ui, units
+from trued.lib import fs, hooks, manifest, modules, packages, state, system, ui, units
+from trued.lib.layout import RepoLayout
 
 
-def _user_ids(user: str) -> tuple[int, int]:
-  """Return (uid, gid) for target user."""
-  pw = pwd.getpwnam(user)
-  return pw.pw_uid, pw.pw_gid
+def _collect_managed_pairs(repo_layout: RepoLayout) -> list[tuple[str, str]]:
+  """Return (repo_path, sys_path) pairs for all files/symlinks in managed dirs."""
+  pairs: list[tuple[str, str]] = []
+  for base in repo_layout.managed:
+    if not os.path.isdir(base):
+      continue
+    for repo_path in sorted(fs.get_system_tree(base)):
+      if os.path.isdir(repo_path) and not os.path.islink(repo_path):
+        continue
+      pairs.append((repo_path, repo_layout.to_system_path(repo_path)))
+  return pairs
 
 
-def _differs(target: Path, repo_path: Path) -> bool:
-  """Return True if target is missing, a symlink mismatch, or differs in content."""
-  if not (target.exists() or target.is_symlink()):
-    return True
-  if target.is_symlink() or repo_path.is_symlink():
-    if target.is_symlink() != repo_path.is_symlink():
-      return True
-    return target.readlink() != repo_path.readlink()
-  return not filecmp.cmp(target, repo_path, shallow=False)
+def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+  """Return (repo_path, sys_path) pairs where target is missing, a symlink, or differs."""
+  to_sync: list[tuple[str, str]] = []
+  for repo_path, sys_path in pairs:
+    if not os.path.lexists(sys_path) or os.path.islink(sys_path):
+      to_sync.append((repo_path, sys_path))
+      continue
+    if not fs.equal(repo_path, sys_path):
+      to_sync.append((repo_path, sys_path))
+  return to_sync
 
 
-def _copy_system_file(
-  repo_path: Path,
-  target: Path,
-  meta: layout.PathMeta,
-  *,
-  dry_run: bool,
-) -> None:
-  """Copy a repo/files/ entry to disk with root:root ownership and requested mode."""
-  mode = meta.mode if meta.mode is not None else layout.DEFAULT_FILE_MODE
-  if dry_run:
-    ui.step("copy", f"{target} ({mode:03o}, root:root)", dry_run=True)
-    return
-
-  target.parent.mkdir(parents=True, exist_ok=True)
-  if repo_path.is_symlink():
-    if target.exists() or target.is_symlink():
-      target.unlink()
-    target.symlink_to(repo_path.readlink())
-    os.lchown(target, 0, 0)
-  else:
-    if target.is_symlink():
-      target.unlink()
-    shutil.copy2(repo_path, target)
-    os.chown(target, 0, 0)
-    os.chmod(target, mode)
-  ui.step("copy", f"{target} ({mode:03o}, root:root)")
-
-
-def _copy_home_file(
-  repo_path: Path,
-  target: Path,
-  meta: layout.PathMeta,
-  uid: int,
-  gid: int,
-  *,
-  dry_run: bool,
-) -> None:
-  """Copy a repo/home/ entry to target (replacing any symlink) with user ownership."""
-  if dry_run:
-    ui.step("copy", f"{target} (no-sync)", dry_run=True)
-    return
-
-  target.parent.mkdir(parents=True, exist_ok=True)
-  if not target.parent.is_symlink():
-    os.chown(target.parent, uid, gid)
-
-  if target.is_symlink():
-    target.unlink()
-
-  if repo_path.is_symlink():
-    if target.exists():
-      target.unlink()
-    target.symlink_to(repo_path.readlink())
-    os.lchown(target, uid, gid)
-  else:
-    shutil.copy2(repo_path, target)
-    os.chown(target, uid, gid)
-    if meta.mode is not None:
-      os.chmod(target, meta.mode)
-  ui.step("copy", f"{target} (no-sync)")
-
-
-def _symlink_home_file(
-  repo_path: Path,
-  target: Path,
-  meta: layout.PathMeta,
-  uid: int,
-  gid: int,
-  *,
-  dry_run: bool,
-) -> None:
-  """Symlink a repo/home/ entry to target with user ownership and optional mode."""
-  if dry_run:
-    ui.step("link", f"{target} -> {repo_path}", dry_run=True)
-    return
-
-  target.parent.mkdir(parents=True, exist_ok=True)
-  if not target.parent.is_symlink():
-    os.chown(target.parent, uid, gid)
-
-  if target.exists() or target.is_symlink():
-    target.unlink()
-  target.symlink_to(repo_path)
-  os.lchown(target, uid, gid)
-
-  if meta.mode is not None and not repo_path.is_symlink():
-    os.chmod(repo_path, meta.mode)
-  ui.step("link", f"{target} -> {repo_path}")
-
-
-@click.command("apply")
-@click.option("--dry-run", is_flag=True, help="Show what would be applied without modifying the system.")
-@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt.")
+@click.command()
+@click.option("--dry-run", is_flag=True, help="Preview changes without applying.")
+@click.option("--now", is_flag=True, help="Start/stop systemd system units immediately.")
+@click.option("--force", is_flag=True, help="Force sync all managed files, units, and hooks even if unchanged.")
 @click.pass_context
-def apply_cmd(ctx: click.Context, dry_run: bool, yes: bool) -> None:
-  """Strictly apply all modules, sync system/home files, sync units, and clean drift."""
-  layout: layout.RepoLayout = ctx.obj["layout"]
+def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool) -> None:
+  """Apply managed files, packages, systemd units, and hooks."""
+  obj = click_ctx.obj or {}
+  effective_dry_run = bool(dry_run or obj.get("dry_run", False))
+  repo_layout: RepoLayout = obj["layout"]
+  repo_manifest: manifest.Manifest = obj["manifest"]
+
   facts = system.detect_facts()
-  loaded: modules.ModuleConfig = modules.load_modules(layout, facts)
-  changed = hooks.detect_changed(layout)
+  mod_cfg = modules.load_modules(repo_layout, facts)
 
-  # Compute package and unit deltas up front
-  missing_native, missing_aur = packages.list_missing(loaded.packages)
-  extra_pkgs = packages.list_extra(loaded.packages)
+  # 1. Compute planned changes up front.
+  all_pairs = _collect_managed_pairs(repo_layout)
+  if force:
+    file_pairs = all_pairs
+    pending_change_hooks = list(dict.fromkeys(cmd for cmds in mod_cfg.change_hooks.values() for cmd in cmds))
+  else:
+    file_pairs = _diff_files(all_pairs)
+    pending_change_hooks = hooks.collect_change_hooks(mod_cfg.change_hooks, repo_layout)
 
-  sys_enable, sys_disable = units.diff(loaded.system_units)
-  usr_enable, usr_disable = units.diff(loaded.user_units, user=layout.user or None)
+  missing_native, missing_aur = packages.list_missing(mod_cfg.packages)
+  extra_pkgs = packages.list_extra(mod_cfg.packages)
 
-  # Single confirmation gate before mutating anything
-  if not dry_run and not yes:
-    if missing_native or missing_aur or extra_pkgs or sys_enable or sys_disable or usr_enable or usr_disable:
-      ui.info(f"Packages - install: {len(missing_native) + len(missing_aur)}, remove: {len(extra_pkgs)}")
-      if extra_pkgs:
-        ui.info(f"  remove: {', '.join(extra_pkgs)}")
-      ui.info(f"Units    - enable: {len(sys_enable) + len(usr_enable)}, disable: {len(sys_disable) + len(usr_disable)}")
-      if not ui.confirm("Proceed with strict apply (including package/unit changes and cleanup)?", default=False):
-        ui.info("Aborted.")
-        return
+  sys_enable, sys_disable = units.diff(mod_cfg.system_units, scope="system")
+  usr_enable, usr_disable = units.diff(mod_cfg.user_units, scope="user")
+  if force:
+    sys_enable = list(mod_cfg.system_units)
+    usr_enable = list(mod_cfg.user_units)
 
-  # 1. Sync packages (install missing, remove undeclared explicit)
-  packages.install(loaded.packages, user=layout.user or None, dry_run=dry_run)
+  # 2. Preview everything.
+  has_changes = any(
+    (
+      file_pairs,
+      missing_native,
+      missing_aur,
+      extra_pkgs,
+      sys_enable,
+      sys_disable,
+      usr_enable,
+      usr_disable,
+      pending_change_hooks,
+      mod_cfg.post_hooks,
+    )
+  )
+  if not has_changes:
+    ui.ok("System is already up to date.")
+    return
+
+  if file_pairs:
+    ui.heading("Sync files")
+    for _, sys_path in file_pairs:
+      ui.step("copy", sys_path, dry_run=effective_dry_run)
+
+  if missing_native or missing_aur:
+    ui.heading("Install packages")
+    for pkg in (*missing_native, *(f"aur:{p}" for p in missing_aur)):
+      ui.step("install", pkg, dry_run=effective_dry_run)
+
   if extra_pkgs:
-    packages.remove(extra_pkgs, dry_run=dry_run)
+    ui.heading("Remove extra packages")
+    for pkg in extra_pkgs:
+      ui.step("remove", pkg, dry_run=effective_dry_run)
 
-  # 2. Copy system files (repo/files/ -> /, owned by root:root)
-  errors: list[tuple[Path, str]] = []
-  for repo_path in sorted(layout.fast_scan(layout.files_dir)):
-    sys_path, meta = layout.repo_to_system(repo_path)
-    if meta.no_sync:
-      if not _differs(sys_path, repo_path) and meta.mode is None:
-        continue
-    elif sys_path not in changed and meta.mode is None:
-      continue
-    try:
-      _copy_system_file(repo_path, sys_path, meta, dry_run=dry_run)
-    except OSError as exc:
-      errors.append((sys_path, str(exc)))
+  if sys_enable or usr_enable:
+    ui.heading("Enable units")
+    for u in sys_enable:
+      ui.step("enable", f"{u} (system)", dry_run=effective_dry_run)
+    for u in usr_enable:
+      ui.step("enable", f"{u} (user)", dry_run=effective_dry_run)
 
-  # 3. Symlink home files (repo/home/ -> ~, owned by target user); copy if no_sync
-  uid, gid = _user_ids(layout.user) if layout.user else (0, 0)
-  for repo_path in sorted(layout.fast_scan(layout.home_dir)):
-    target, meta = layout.repo_to_system(repo_path)
-    if meta.no_sync:
-      if not _differs(target, repo_path) and meta.mode is None:
-        continue
-      try:
-        _copy_home_file(repo_path, target, meta, uid, gid, dry_run=dry_run)
-      except OSError as exc:
-        errors.append((target, str(exc)))
-      continue
-    if target.is_symlink() and target.readlink() == repo_path and meta.mode is None:
-      continue
-    try:
-      _symlink_home_file(repo_path, target, meta, uid, gid, dry_run=dry_run)
-    except OSError as exc:
-      errors.append((target, str(exc)))
+  if sys_disable or usr_disable:
+    ui.heading("Disable units")
+    for u in sys_disable:
+      ui.step("disable", f"{u} (system)", dry_run=effective_dry_run)
+    for u in usr_disable:
+      ui.step("disable", f"{u} (user)", dry_run=effective_dry_run)
 
-  # 4. Sync systemd units (enable declared, disable undeclared)
-  units.enable(loaded.system_units, dry_run=dry_run)
-  units.disable(sys_disable, dry_run=dry_run)
-  units.enable(loaded.user_units, user=layout.user or None, dry_run=dry_run)
-  units.disable(usr_disable, user=layout.user or None, dry_run=dry_run)
+  if pending_change_hooks:
+    ui.heading("Change hooks")
+    for cmd in pending_change_hooks:
+      ui.step("hook", cmd, dry_run=effective_dry_run)
 
-  # 5. Run change hooks and post hooks
-  hooks.run_change_hooks(loaded.change_hooks, changed, dry_run=dry_run)
-  hooks.run_post_hooks(loaded.post_hooks, dry_run=dry_run)
+  if mod_cfg.post_hooks:
+    ui.heading("Post hooks")
+    for cmd in mod_cfg.post_hooks:
+      ui.step("post", cmd, dry_run=effective_dry_run)
 
-  # 6. Cleanup orphaned/unmanaged state
-  ctx.invoke(cleanup_cmd, dry_run=dry_run)
+  if effective_dry_run:
+    ui.info("Dry run complete - no changes applied.")
+    return
 
-  for path, msg in errors:
-    ui.warn(f"Failed to apply {path}: {msg}")
+  # 3. Execute each step with its own confirmation.
+  synced_count = 0
+  if file_pairs and ui.confirm(f"Sync {len(file_pairs)} file(s)?"):
+    for repo_path, sys_path in file_pairs:
+      if os.path.islink(sys_path):
+        os.unlink(sys_path)
+      fs.copy(repo_path, sys_path)
+      rel = os.path.relpath(repo_path, repo_layout.root)
+      if rel in repo_manifest.modes:
+        fs.set_metadata(sys_path, mode=int(repo_manifest.modes[rel], 8))
+      if sys_path.startswith(repo_layout.user_home + os.sep):
+        fs.set_metadata(sys_path, owner=repo_layout.user, group=repo_layout.user)
+      else:
+        fs.set_metadata(sys_path, owner="root", group="root")
+      synced_count += 1
+
+  if (missing_native or missing_aur) and ui.confirm(f"Install {len(missing_native) + len(missing_aur)} package(s)?"):
+    packages.install(mod_cfg.packages, user=repo_layout.user, dry_run=False)
+
+  if extra_pkgs and ui.confirm(f"Remove {len(extra_pkgs)} extra package(s)?"):
+    packages.remove(extra_pkgs, dry_run=False)
+
+  if sys_enable and ui.confirm(f"Enable {len(sys_enable)} system unit(s)?"):
+    units.enable(sys_enable, scope="system", now=now, dry_run=False)
+  if usr_enable and ui.confirm(f"Enable {len(usr_enable)} user unit(s)?"):
+    units.enable(usr_enable, scope="user", now=False, dry_run=False)
+
+  if sys_disable and ui.confirm(f"Disable {len(sys_disable)} system unit(s)?"):
+    units.disable(sys_disable, scope="system", now=now, dry_run=False)
+  if usr_disable and ui.confirm(f"Disable {len(usr_disable)} user unit(s)?"):
+    units.disable(usr_disable, scope="user", now=False, dry_run=False)
+
+  if pending_change_hooks and ui.confirm(f"Run {len(pending_change_hooks)} change hook(s)?"):
+    for cmd, err in hooks.run_hooks(pending_change_hooks, dry_run=False):
+      ui.error(f"Hook failed: {cmd} ({err})")
+
+  if mod_cfg.post_hooks and ui.confirm(f"Run {len(mod_cfg.post_hooks)} post hook(s)?"):
+    for cmd, err in hooks.run_hooks(mod_cfg.post_hooks, dry_run=False):
+      ui.error(f"Post hook failed: {cmd} ({err})")
+
+  if synced_count:
+    state.sync_state(repo_layout)
+
+  ui.ok("Apply complete.")
