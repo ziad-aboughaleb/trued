@@ -86,7 +86,7 @@ def load_state() -> RepoState:
   )
 
 
-def sync_state(repo_layout: RepoLayout) -> dict[str, set[str]]:
+def sync_state(repo_layout: RepoLayout) -> RepoState:
   """Sync tracked files and move removed repo entries to drift."""
   if not os.path.isdir(repo_layout.files_dir):
     raise ConfigError(f"Invalid repository: missing {repo_layout.files_dir}.")
@@ -109,4 +109,12 @@ def sync_state(repo_layout: RepoLayout) -> dict[str, set[str]]:
     data["drift"] = sorted(updated_drift)
     _write_state(data)
 
-  return {"files": declared_files, "home": declared_home, "drift": updated_drift}
+  saved = data.get("repo_path")
+  repo_path = saved.strip() if isinstance(saved, str) and saved.strip() else repo_layout.root
+
+  return RepoState(
+    repo_path=repo_path,
+    files=declared_files,
+    home=declared_home,
+    drift=updated_drift,
+  )
