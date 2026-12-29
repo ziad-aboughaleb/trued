@@ -6,6 +6,7 @@ import os
 
 import click
 
+from trued.commands.cleanup import cleanup_cmd
 from trued.lib import fs, hooks, manifest, modules, packages, state, system, ui, units
 from trued.lib.layout import RepoLayout
 
@@ -181,7 +182,8 @@ def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, y
     for cmd, err in hooks.run_hooks(mod_cfg.post_hooks, dry_run=False):
       ui.error(f"Post hook failed ({cmd}): {err}")
 
-  if synced_count:
-    state.sync_state(repo_layout)
+  obj["state"] = state.sync_state(repo_layout)
+  click_ctx.obj = obj
 
   ui.ok("Applied changes.")
+  click_ctx.invoke(cleanup_cmd, dry_run=effective_dry_run, yes=yes)
