@@ -1,6 +1,6 @@
 # Maintainer: ziad-aboughaleb <ziadaboughaleb@gmail.com>
 pkgname=trued
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux"
 arch=('any')
@@ -25,7 +25,7 @@ optdepends=(
   'git: clone AUR package repositories'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('7c27430b4698c8e0f24558cf121e4e6b21d834dd3a9ca35f7ac94d4a2ec384e1')
+sha256sums=('ea4a6fe0ddcd9e45884fde009357a2896a92b6738a800b5a3f3b4299c9dd1e4a')
 
 build() {
   rm -rf "$srcdir/dist"
