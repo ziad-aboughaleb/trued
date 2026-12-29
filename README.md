@@ -1,6 +1,6 @@
 # trued
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Version](https://img.shields.io/badge/version-0.1.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Arch%20Linux-1793d1)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.14-3776ab)
@@ -79,12 +79,12 @@ Subcommands:
 | Command       | Flags                                                    | Behavior                                                                                                               |
 | :------------ | :------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
 | `init <PATH>` | `-d, --dry-run`                                          | Create `files/`, `home/`, `modules/`, and `trued.toml`, or adopt a valid existing repo.                                |
-| `apply`       | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files/modes/ownership, install/remove packages, enable/disable units, and run hooks.                              |
+| `apply`       | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files/modes/ownership, install/remove packages, enable/disable units, run hooks, and clean up drift.              |
 | `save`        | `-d, --dry-run`, `-m, --mode`, `-u, --unsorted`          | Copy modified managed files from system to repo; optionally update `[modes]` or write `modules/99-unsorted.py`.        |
 | `pull <PATH>` | `-d, --dry-run`, `-f, --freeze`, `-m, --mode`            | Copy a system file into `files/` or `home/` and optionally add it to `[freeze]` or `[modes]`.                          |
 | `cleanup`     | `-d, --dry-run`, `-y, --yes`                             | Restore pacman-owned drift from cached/downloaded archives, warn on unmanaged state paths, and delete remaining drift. |
 
-See [`docs/BEHAVIOR.md`](docs/BEHAVIOR.md) for exact runtime rules, confirmation flow, and edge cases.
+See [`BEHAVIOR.md`](BEHAVIOR.md) for exact runtime rules, confirmation flow, and edge cases.
 
 ## Configuration
 

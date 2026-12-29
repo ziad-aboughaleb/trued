@@ -43,7 +43,7 @@ def _diff_files(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
 @click.option("--yes", "-y", is_flag=True, help="Apply all changes without prompting.")
 @click.pass_context
 def apply_cmd(click_ctx: click.Context, dry_run: bool, now: bool, force: bool, yes: bool) -> None:
-  """Apply managed files, packages, units, and hooks."""
+  """Apply managed files, packages, units, hooks, and clean up drift."""
   obj = click_ctx.obj or {}
   effective_dry_run = bool(dry_run or obj.get("dry_run", False))
   repo_layout: RepoLayout = obj["layout"]

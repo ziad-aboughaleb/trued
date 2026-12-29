@@ -52,6 +52,7 @@ Required directories: `files/`, `home/`, and `modules/`.
   - With `--force`, all declared units are queued for enable even if already enabled.
 - **Post hooks:** Run unconditionally on every `trued apply` (after its own confirmation prompt unless `-y/--yes` is passed).
 - **Failure isolation:** Hook failures (`CommandError`) are logged via `ui.error()` and do not abort remaining hooks or `state.sync_state()`.
+- **Drift cleanup:** After applying changes, re-syncs state into memory (`obj["state"] = state.sync_state(repo_layout)`) and invokes `cleanup` with the same `--dry-run` and `--yes` flags to remove any newly created drift. Skipped if `has_changes` is false or `--dry-run` is set.
 
 ### `save`
 
