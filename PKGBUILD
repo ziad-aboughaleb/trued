@@ -19,6 +19,7 @@ makedepends=(
 )
 checkdepends=(
   'python-pytest'
+  'python-hypothesis'
 )
 optdepends=(
   'devtools: build AUR packages in a clean chroot'
@@ -29,7 +30,7 @@ sha256sums=('41b040ccafcb8181bf26e5ff4cf2379b1c63c7b53d946388b3b153019f3abae9')
 
 build() {
   rm -rf "$srcdir/dist"
-  python -m build --wheel --no-isolation -o "$srcdir/dist" "$startdir"
+  python -m build --wheel --no-isolation -o "$srcdir/dist" "$srcdir/$pkgname-$pkgver"
 }
 
 check() {
@@ -37,11 +38,11 @@ check() {
   python -m installer --destdir="$srcdir/test-env" "$srcdir"/dist/*.whl
   local site_packages
   site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
-  PYTHONPATH="$srcdir/test-env/$site_packages" pytest "$startdir"
+  PYTHONPATH="$srcdir/test-env/$site_packages" pytest "$srcdir/$pkgname-$pkgver/tests"
 }
 
 package() {
   python -m installer --destdir="$pkgdir" "$srcdir"/dist/*.whl
-  install -Dm644 "$startdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/$pkgname-$pkgver/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
