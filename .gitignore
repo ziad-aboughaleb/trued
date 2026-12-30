@@ -12,6 +12,9 @@ wheels/
 # Caches
 *cache
 
+# Testing
+.coverage
+
 # makepkg artifacts
 src/trued-*/
 pkg/
