@@ -102,7 +102,7 @@ POST_HOOKS = ["echo second"]
   def test_context_is_frozen_dataclass(self) -> None:
     ctx = modules.Context(
       app_name="trued",
-      version="0.1.1",
+      version="0.1.2",
       repo_root="/repo",
       user="alice",
       hostname="h",

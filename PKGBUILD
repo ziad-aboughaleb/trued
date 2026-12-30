@@ -1,6 +1,6 @@
 # Maintainer: ziad-aboughaleb <ziadaboughaleb@gmail.com>
 pkgname=trued
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux"
 arch=('any')
