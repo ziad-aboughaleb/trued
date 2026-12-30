@@ -92,6 +92,12 @@ def cleanup_cmd(click_ctx: click.Context, dry_run: bool, yes: bool) -> None:
     for path in sorted_delete:
       if path in deleted:
         continue
+      if os.path.isdir(path) and not os.path.islink(path):
+        try:
+          if os.listdir(path):
+            continue
+        except OSError:
+          continue
       fs.delete(path)
       deleted.add(path)
       parent = os.path.dirname(path)

@@ -49,7 +49,13 @@ def _require_repo(user: str) -> tuple[layout.RepoLayout, state.RepoState]:
   return repo_layout, state.load_state()
 
 
-@click.group(cls=ui.StyledGroup, context_settings={"help_option_names": ["-h", "--help"]})
+class _CliGroup(ui.StyledGroup):
+  def invoke(self, ctx: click.Context) -> object:
+    ctx.ensure_object(dict)["_help_requested"] = any(a in ctx.help_option_names for a in ctx.args)
+    return super().invoke(ctx)
+
+
+@click.group(cls=_CliGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", prog_name=__app_name__)
 @click.option(
   "-u",
@@ -62,9 +68,7 @@ def _require_repo(user: str) -> tuple[layout.RepoLayout, state.RepoState]:
 def cli(click_ctx: click.Context, flag_user: str | None) -> None:
   """Manage system files, packages, units, and dotfiles declaratively."""
   click_ctx.ensure_object(dict)
-  if click_ctx.invoked_subcommand is None:
-    return
-  if any(flag in sys.argv[1:] for flag in ("-h", "--help", "-v", "--version")):
+  if click_ctx.invoked_subcommand is None or click_ctx.obj.get("_help_requested"):
     return
   if os.geteuid() != 0:
     raise ConfigError(f"Permission denied: {__app_name__} requires root. Run with sudo.")

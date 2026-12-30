@@ -17,6 +17,8 @@ from trued.lib.paths import normalize_path
 def get_system_tree(root: str = "/", exclude: Sequence[str] = ()) -> set[str]:
   root = root.rstrip("/") or "/"
   excluded = {os.path.expanduser(p).rstrip("/") or "/" for p in exclude}
+  if root in excluded:
+    return set()
   paths: set[str] = set()
   stack: list[str] = [root]
 
@@ -40,7 +42,7 @@ def read_text(path: str) -> str:
   """Read UTF-8 text from a regular file without following symlinks."""
   target = normalize_path(path)
   try:
-    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8") as file:
+    with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8", newline="") as file:
       if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
         raise SystemIOError(f"Read failed: {target} is not a regular file.")
       return file.read()
@@ -58,6 +60,7 @@ def write_text(path: str, content: str, *, mode: int = 0o644) -> None:
     with tempfile.NamedTemporaryFile(
       mode="w",
       encoding="utf-8",
+      newline="",
       dir=parent,
       prefix=f".{os.path.basename(target)}.",
       suffix=".tmp",
@@ -67,7 +70,7 @@ def write_text(path: str, content: str, *, mode: int = 0o644) -> None:
       tmp.write(content)
     os.chmod(tmp_path, mode)
     os.replace(tmp_path, target)
-  except OSError as exc:
+  except (OSError, UnicodeError) as exc:
     if tmp_path is not None and os.path.lexists(tmp_path):
       os.unlink(tmp_path)
     raise SystemIOError(f"Failed to write {target}: {exc}") from exc
@@ -116,7 +119,7 @@ def copy(
     raise SystemIOError(f"Copy failed: source {src_path} does not exist.") from exc
 
   try:
-    if os.path.lexists(dst_path) and os.path.samefile(src_path, dst_path):
+    if os.path.lexists(dst_path) and os.path.samestat(src_stat, os.lstat(dst_path)):
       return
     os.makedirs(os.path.dirname(dst_path), exist_ok=True)
     if stat.S_ISLNK(src_stat.st_mode):
@@ -164,10 +167,12 @@ def equal(path_a: str, path_b: str, *, chunk_size: int = 65536) -> bool:
   a = normalize_path(path_a)
   b = normalize_path(path_b)
   try:
-    if os.path.samefile(a, b):
-      return True
     st_a = os.stat(a)
     st_b = os.stat(b)
+    if not (stat.S_ISREG(st_a.st_mode) and stat.S_ISREG(st_b.st_mode)):
+      return False
+    if os.path.samestat(st_a, st_b):
+      return True
     if st_a.st_size != st_b.st_size:
       return False
     with open(a, "rb") as fa, open(b, "rb") as fb:

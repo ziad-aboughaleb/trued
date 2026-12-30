@@ -109,10 +109,11 @@ def get_repo_managed(repo_tree: set[str], repo_layout: RepoLayout) -> set[str]:
 
 
 def get_user_managed(system_tree: set[str], user_patterns: Sequence[str]) -> set[str]:
-  if not user_patterns:
+  cleaned = [os.path.expanduser(pattern.strip()) for pattern in user_patterns if pattern.strip()]
+  if not cleaned:
     return set()
 
-  regexes = [translate(os.path.expanduser(pattern.strip().rstrip("/"))) for pattern in user_patterns]
+  regexes = [translate(p.rstrip("/") or "/") for p in cleaned]
   compiled_regex = re.compile("|".join(regexes))
 
   paths = {path for path in system_tree if compiled_regex.match(path)}

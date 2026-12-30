@@ -6,8 +6,9 @@ import os
 from collections.abc import Iterable, Mapping
 
 from trued.lib import fs, runner
-from trued.lib.errors import CommandError
+from trued.lib.errors import CommandError, ConfigError, PathError
 from trued.lib.layout import RepoLayout
+from trued.lib.paths import normalize_path
 
 
 def _dedupe(commands: Iterable[str]) -> list[str]:
@@ -17,7 +18,11 @@ def _dedupe(commands: Iterable[str]) -> list[str]:
 
 def _resolve_pair(target: str, repo_layout: RepoLayout) -> tuple[str, str]:
   """Resolve a hook target key to (repo_path, sys_path)."""
-  cleaned = os.path.normpath(target.strip())
+  raw = target.strip()
+  try:
+    cleaned = normalize_path(raw, require_relative=not os.path.isabs(raw))
+  except PathError as exc:
+    raise ConfigError(str(exc)) from exc
   if os.path.isabs(cleaned):
     if cleaned == repo_layout.root or cleaned.startswith(repo_layout.root + os.sep):
       return cleaned, repo_layout.to_system_path(cleaned)

@@ -82,7 +82,7 @@ def _validate_mode(raw_path: str, raw_mode: Any) -> str:
 
 def _validate_ignore_glob(raw_glob: Any) -> str:
   """Validate an absolute ignore glob pattern."""
-  if not isinstance(raw_glob, str) or not raw_glob or "\x00" in raw_glob:
+  if not isinstance(raw_glob, str) or not raw_glob.strip() or "\x00" in raw_glob:
     raise ConfigError(f"Invalid ignore glob: {raw_glob!r}.")
   if ".." in raw_glob.split("/"):
     raise ConfigError(f"Invalid ignore glob: '..' traversal disallowed in {raw_glob!r}.")
@@ -114,7 +114,7 @@ def _extract_modes(data: dict[str, Any], allowed_roots: tuple[str, ...]) -> dict
 
 
 def _section_bounds(content: str, name: str) -> tuple[int, int] | None:
-  match = re.search(rf"^\[{re.escape(name)}\]\s*$", content, re.MULTILINE)
+  match = re.search(rf"^\[{re.escape(name)}\][ \t]*(?:#[^\n]*)?\r?\n?", content, re.MULTILINE)
   if not match:
     return None
   start = match.end()
@@ -163,8 +163,9 @@ def _insert_into_modes(content: str, rel_path: str, mode: str) -> str:
 
   start, end = bounds
   body = content[start:end]
+  single_quoted = f"'{rel_path}'"
   key_re = re.compile(
-    rf"^(?:{re.escape(json.dumps(rel_path))}|{re.escape(rel_path)})\s*=\s*.*$",
+    rf"^(?:{re.escape(json.dumps(rel_path))}|{re.escape(single_quoted)}|{re.escape(rel_path)})[ \t]*=.*$",
     re.MULTILINE,
   )
   if key_re.search(body):
