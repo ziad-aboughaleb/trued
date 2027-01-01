@@ -1,0 +1,22 @@
+pkgbase = trued
+	pkgdesc = Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/ziad-aboughaleb/trued
+	arch = any
+	license = MIT
+	checkdepends = python-pytest
+	checkdepends = python-hypothesis
+	makedepends = python-build
+	makedepends = python-installer
+	makedepends = python-uv-build
+	depends = python>=3.14
+	depends = python-click>=8.5.1
+	depends = pyalpm>=0.10.12
+	depends = python-zstandard>=0.26.0
+	optdepends = devtools: build AUR packages in a clean chroot
+	optdepends = git: clone AUR package repositories
+	source = trued-0.1.0.tar.gz::https://github.com/ziad-aboughaleb/trued/archive/refs/tags/v0.1.0.tar.gz
+	sha256sums = 3d4fae018aa3138db98c15e7ab5f07bddf8dce11f95996051bb9f334cc7e8b06
+
+pkgname = trued
