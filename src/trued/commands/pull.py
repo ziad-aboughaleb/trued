@@ -57,7 +57,12 @@ def pull_cmd(
     return
 
   fs.copy(src, dst, preserve_symlinks=False)
-  fs.set_metadata(dst, owner=repo_layout.user, group=repo_layout.user)
+  fs.set_metadata(dst, owner=repo_layout.user, group=repo_layout.user, recursive=True)
+
+  parent = os.path.dirname(dst)
+  while os.path.commonpath([parent, repo_layout.root]) == repo_layout.root and parent != repo_layout.root:
+    fs.set_metadata(parent, owner=repo_layout.user, group=repo_layout.user)
+    parent = os.path.dirname(parent)
 
   if freeze or save_mode:
     manifest.update_manifest(

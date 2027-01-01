@@ -148,16 +148,27 @@ def set_metadata(
   owner: str | int | None = None,
   group: str | int | None = None,
   mode: int | None = None,
+  recursive: bool = False,
 ) -> None:
-  """Set owner, group, and mode on path."""
+  """Set owner, group, and mode on path (optionally recursively)."""
   target = normalize_path(path)
   try:
     uid = pwd.getpwnam(owner).pw_uid if isinstance(owner, str) else (-1 if owner is None else owner)
     gid = grp.getgrnam(group).gr_gid if isinstance(group, str) else (-1 if group is None else group)
-    if uid != -1 or gid != -1:
-      os.chown(target, uid, gid, follow_symlinks=False)
-    if mode is not None and not os.path.islink(target):
-      os.chmod(target, mode)
+
+    def _apply(p: str) -> None:
+      if uid != -1 or gid != -1:
+        os.chown(p, uid, gid, follow_symlinks=False)
+      if mode is not None and not os.path.islink(p):
+        os.chmod(p, mode)
+
+    _apply(target)
+    if recursive and os.path.isdir(target) and not os.path.islink(target):
+      for root, dirs, files in os.walk(target, followlinks=False):
+        for name in dirs:
+          _apply(os.path.join(root, name))
+        for name in files:
+          _apply(os.path.join(root, name))
   except (KeyError, OSError) as exc:
     raise SystemIOError(f"Failed to set metadata on {target}: {exc}") from exc
 
