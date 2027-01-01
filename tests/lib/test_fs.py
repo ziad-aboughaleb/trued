@@ -210,6 +210,31 @@ class TestEqualMetadataAndDelete:
     fs.set_metadata(str(link), owner="u", group="g", mode=0o777)
     assert chown_calls == [(str(link), 1000, 1001, False)]
 
+  def test_set_metadata_recursive_and_non_recursive(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "tree"
+    (root / "sub").mkdir(parents=True)
+    nested_file = root / "sub" / "a.txt"
+    nested_file.write_text("a", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+    dir_link = root / "link_to_outside"
+    dir_link.symlink_to(outside)
+
+    chown_calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(pwd, "getpwnam", lambda n: pwd.struct_passwd((n, "x", 1000, 1000, "", "/home/u", "/bin/sh")))
+    monkeypatch.setattr(grp, "getgrnam", lambda n: grp.struct_group((n, "x", 1001, [])))
+    monkeypatch.setattr(os, "chown", lambda p, u, g, *, follow_symlinks=True: chown_calls.append((p, follow_symlinks)))
+
+    fs.set_metadata(str(root), owner="u", group="g", recursive=False)
+    assert chown_calls == [(str(root), False)]
+
+    chown_calls.clear()
+    fs.set_metadata(str(root), owner="u", group="g", recursive=True)
+    expected = {str(root), str(root / "sub"), str(nested_file), str(dir_link)}
+    assert {p for p, _ in chown_calls} == expected
+    assert all(follow is False for _, follow in chown_calls)
+    assert str(outside) not in {p for p, _ in chown_calls}
+
   def test_delete_file_symlink_dir_missing_and_root_guard(self, tmp_path: Path) -> None:
     with pytest.raises(PathError, match="root path"):
       fs.delete("/")

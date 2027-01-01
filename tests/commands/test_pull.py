@@ -5,8 +5,10 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
+from trued.commands import pull as pull_module
 from trued.commands.pull import pull_cmd
 from trued.lib import manifest, state
 from trued.lib.errors import ConfigError, PathError
@@ -90,6 +92,35 @@ class TestPullCmd:
     )
     assert res.exit_code == 0
     assert "Non-default mode 0600" in res.output
+
+  def test_pulls_nested_dir_recursively_sets_owner_on_tree_and_parents(
+    self, tmp_path: Path, fake_repo: RepoLayout, monkeypatch: pytest.MonkeyPatch
+  ) -> None:
+    calls: list[tuple[str, bool]] = []
+
+    def spy(path: str, *, owner=None, group=None, mode=None, recursive: bool = False) -> None:
+      calls.append((path, recursive))
+      assert owner == fake_repo.user and group == fake_repo.user
+
+    monkeypatch.setattr(pull_module.fs, "set_metadata", spy)
+
+    src_dir = tmp_path / "etc" / "foo" / "bar"
+    src_dir.mkdir(parents=True)
+    (src_dir / "nested.conf").write_text("ok\n", encoding="utf-8")
+
+    runner = CliRunner()
+    res = runner.invoke(
+      pull_cmd,
+      [str(src_dir)],
+      obj={"layout": fake_repo, "manifest": manifest.Manifest()},
+      catch_exceptions=False,
+    )
+    assert res.exit_code == 0
+
+    dst = fake_repo.to_repo_path(str(src_dir))
+    assert (dst, True) in calls
+    parent = str(Path(dst).parent)
+    assert (parent, False) in calls
 
   def test_disallowed_mode_with_mode_flag_raises_config_error(
     self, tmp_path: Path, fake_repo: RepoLayout, mock_system_identity: None
