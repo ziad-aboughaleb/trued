@@ -1,139 +1,85 @@
 # trued
 
+Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux that keeps system files, dotfiles, packages, and systemd units in sync without leaving stale files behind.
+
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Arch%20Linux-1793d1)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.14-3776ab)
 
-Minimal, strict, drift-aware declarative system and dotfile manager for Arch Linux.
+![Demo](demo.gif)
 
-`trued` tracks system files (`files/`), user dotfiles (`home/`), packages (native pacman and clean-chroot AUR), systemd units (system and global user), and hooks via plain Python modules and a single `trued.toml` manifest.
+## Quick Start
+
+Install on Arch Linux using the included `PKGBUILD`:
+
+```bash
+git clone https://github.com/ziad-aboughaleb/trued.git
+cd trued
+makepkg -sri
+```
+
+Initialize a repository, pull a system config, declare a change, and preview with `--dry-run`:
+
+```bash
+sudo trued init ~/dotfiles
+sudo trued pull /etc/pacman.conf
+printf 'vm.swappiness = 10\n' > ~/dotfiles/files/etc/sysctl.d/99-perf.conf
+sudo trued apply --dry-run
+```
+
+Expected output:
+
+```text
+  ✓ Initialized repository at /home/<user>/dotfiles.
+  → pull     /etc/pacman.conf -> /home/<user>/dotfiles/files/etc/pacman.conf
+
+Sync files
+  ~ copy     /etc/sysctl.d/99-perf.conf
+  · Dry run complete; no changes applied.
+```
+
+## Why This Exists
+
+- **Ad-hoc dotfile scripts leave orphans behind vs. tracked drift cleanup:** Removing a file from your repo normally leaves it on `/` forever; `trued` tracks managed paths in `/var/lib/trued/state.json` and diffs `/` against the pacman database to restore or delete drift.
+- **Rigid templating DSLs vs. plain Python modules:** Instead of custom template syntax, `modules/*.py` receive detected host facts (`hostname`, `cpu_vendor`, `gpu_vendors`, `is_laptop`) to declare packages, units, and hooks per machine.
+- **Dirty host AUR builds vs. clean-chroot isolation:** Instead of building AUR packages directly on your host, `trued` builds `aur:<pkg>` targets inside `/var/lib/archbuild/trued-chroot` via `devtools`.
 
 ## Key Features
 
-- **Atomic file syncing:** Copies files via temp files, `os.fchmod()`, and `os.replace()` while enforcing ownership (`root:root` for `files/`, `<user>:<user>` for `home/`) and explicit `[modes]` overrides.
-- **Native & AUR package management:** Reads `/etc/pacman.conf` via `pyalpm` to diff explicitly installed packages, prefixes non-sync packages with `aur:`, and builds AUR packages in a clean chroot (`/var/lib/archbuild/trued-chroot`).
-- **Systemd unit sync:** Manages `systemctl` (system) and `systemctl --global` (user) enabled states declaratively.
-- **Drift detection & safe cleanup:** Compares `/` against pacman's local DB, built-in system/runtime exclusions, repo files, and `[ignore]` globs. Restores pacman-owned drifted files from package archives and deletes remaining drift.
-- **Hardware-aware Python modules:** Executes `modules/*.py` in sorted order, passing host facts (`hostname`, `cpu_vendor`, `gpu_vendors`, `is_laptop`) to optional `configure(ctx)` hooks.
-- **Single-prompt change hooks:** Evaluates `CHANGE_HOOKS` recursively on directories, ignores unmanaged targets, and ties execution directly to the file-sync confirmation prompt.
+- **Atomic file syncing:** Copies regular files and symlinks via temp files, `os.fchmod()`, and `os.replace()`, enforcing `root:root` for `files/`, `<user>:<user>` for `home/`, and explicit `[modes]` overrides.
+- **Native & AUR package sync:** Reads `/etc/pacman.conf` via `pyalpm` to install missing packages, remove undeclared explicit packages (`pacman -Rns`), and build `aur:<pkg>` targets in a clean chroot.
+- **Systemd unit management:** Reconciles enabled state for both system units (`systemctl`) and global user units (`systemctl --global`), with optional `--now` activation for system units.
+- **Drift detection & pacman restoration:** Excludes runtime, boot, identity, TLS, repo, pacman-owned, and `[ignore]` paths; restores pacman-owned drift from cached/downloaded archives and deletes leftover drift.
+- **Hardware-aware Python modules:** Loads `modules/*.py` (excluding `_`-prefixed names) in sorted order with an optional `configure(ctx)` hook.
+- **Single-prompt change hooks & post hooks:** Runs `CHANGE_HOOKS` when managed file/directory targets differ and runs `POST_HOOKS` on every `apply`.
 
-## Prerequisites
+## Usage & Reference
 
-- **Arch Linux** with `pacman` and `systemd`
-- **Python >= 3.14**
-- **Runtime dependencies:** `python-click>=8.5.1`, `pyalpm>=0.10.12`, `python-zstandard>=0.26.0`
-- **Optional (for `aur:` packages):** `git`, `devtools` (`mkarchroot`, `arch-nspawn`, `makechrootpkg`)
+Global flags apply before the subcommand: `-u, --user <name>` (override target user), `-v, --version`, `-h, --help`.
 
-## Installation
+| Command             | Flags                                                    | Purpose                                                                            |
+| :------------------ | :------------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| `trued init <PATH>` | `-d, --dry-run`                                          | Create `files/`, `home/`, `modules/`, and `trued.toml`, or adopt an existing repo  |
+| `trued apply`       | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files, packages, systemd units, hooks, and clean up drift                     |
+| `trued save`        | `-d, --dry-run`, `-m, --mode`, `-u, --unsorted`          | Copy modified system files to repo; capture modes or unmanaged packages/units      |
+| `trued pull <PATH>` | `-d, --dry-run`, `-f, --freeze`, `-m, --mode`            | Import a system file into `files/` or `home/` and optionally freeze or record mode |
+| `trued cleanup`     | `-d, --dry-run`, `-y, --yes`                             | Restore pacman-owned drift and remove untracked filesystem drift                   |
 
-From the repository root using `PKGBUILD`:
+Documentation:
 
-```bash
-makepkg -sri
-```
+- [Getting Started](docs/getting-started.md) — Prerequisites, installation methods, and first run
+- [Configuration](docs/configuration.md) — Environment variables, `trued.toml`, and `modules/*.py`
+- [Usage](docs/usage.md) — Common real-world workflows with expected output
+- [Troubleshooting](docs/troubleshooting.md) — Common errors and exact fixes
+- [Behavioral Specification](BEHAVIOR.md) — Black-box contracts, invariants, and test checklist
 
-For local development:
+## Contributing & License
 
-```bash
-pip install --no-build-isolation --no-deps -e .
-```
-
-## Quickstart
-
-All commands require root (`sudo`).
-
-```bash
-# 1. Initialize a new repository (or adopt an existing one)
-sudo trued init ~/dotfiles
-
-# 2. Pull a system file or dotfile into the repo
-sudo trued pull /etc/pacman.conf
-sudo trued pull /etc/sudoers.d/wheel --mode --freeze
-
-# 3. Preview and apply declared state
-sudo trued apply --dry-run
-sudo trued apply
-
-# 4. Sync modified system files back into the repo
-sudo trued save
-sudo trued save --unsorted  # capture unmanaged packages/units to modules/99-unsorted.py
-
-# 5. Preview and remove filesystem drift
-sudo trued cleanup --dry-run
-sudo trued cleanup
-```
-
-## Commands & Flags
-
-Global flags (available before the subcommand):
-
-| Flag                | Description                                                                    |
-| :------------------ | :----------------------------------------------------------------------------- |
-| `-u, --user <name>` | Override target non-root user (precedence: flag > `trued.toml` > `SUDO_USER`). |
-| `-v, --version`     | Show version and exit.                                                         |
-| `-h, --help`        | Show help message and exit.                                                    |
-
-Subcommands:
-
-| Command       | Flags                                                    | Behavior                                                                                                               |
-| :------------ | :------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
-| `init <PATH>` | `-d, --dry-run`                                          | Create `files/`, `home/`, `modules/`, and `trued.toml`, or adopt a valid existing repo.                                |
-| `apply`       | `-d, --dry-run`, `-n, --now`, `-f, --force`, `-y, --yes` | Sync files/modes/ownership, install/remove packages, enable/disable units, run hooks, and clean up drift.              |
-| `save`        | `-d, --dry-run`, `-m, --mode`, `-u, --unsorted`          | Copy modified managed files from system to repo; optionally update `[modes]` or write `modules/99-unsorted.py`.        |
-| `pull <PATH>` | `-d, --dry-run`, `-f, --freeze`, `-m, --mode`            | Copy a system file into `files/` or `home/` and optionally add it to `[freeze]` or `[modes]`.                          |
-| `cleanup`     | `-d, --dry-run`, `-y, --yes`                             | Restore pacman-owned drift from cached/downloaded archives, warn on unmanaged state paths, and delete remaining drift. |
-
-See [`BEHAVIOR.md`](BEHAVIOR.md) for exact runtime rules, confirmation flow, and edge cases.
-
-## Configuration
-
-### `trued.toml`
-
-All sections are optional. Paths in `[freeze]` and `[modes]` must be repo-relative, start with `files/` or `home/`, and contain no globs (`*`, `?`, `[]`) or `..`.
-
-| Section    | Key            | Format / Rules                                                                                                                                                        |
-| :--------- | :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[config]` | `default_user` | Non-root username string (overrides `SUDO_USER`; overridden by `-u/--user`).                                                                                          |
-| `[freeze]` | `paths`        | List of repo-relative paths skipped by `trued save`.                                                                                                                  |
-| `[modes]`  | `<path>`       | Explicit 3- or 4-digit octal string (`0400`, `0440`, `0444`, `0600`, `0640`, `0644`, `0660`, `0664`, `0666`, `0700`, `0750`, `0755`, `0770`, `0775`, `0777`, `1777`). |
-| `[ignore]` | `paths`        | Absolute `fnmatch` glob patterns excluded from drift detection (no `..`, no duplicates).                                                                              |
-
-### User Modules (`modules/*.py`)
-
-Files ending in `.py` (excluding names starting with `_`) are loaded in sorted order. Each module may define:
-
-- `PACKAGES: list[str]` — Native pacman package names or `aur:<pkg>`.
-- `SYSTEM_UNITS: list[str]` — System-scoped systemd units.
-- `USER_UNITS: list[str]` — Global user-scoped systemd units (`systemctl --global`).
-- `CHANGE_HOOKS: dict[str, list[str]]` — Map of file or directory targets to shell commands run when targets differ.
-- `POST_HOOKS: list[str]` — Shell commands run unconditionally on `trued apply`.
-- `configure(ctx: trued.Context) -> None` — Optional hook receiving `app_name`, `version`, `repo_root`, `user`, `hostname`, `cpu_vendor`, `gpu_vendors`, and `is_laptop`.
-
-## Project Structure
-
-```text
-trued/
-├── PKGBUILD                   # Arch Linux package recipe
-├── pyproject.toml             # Package metadata, dependencies, pytest/mypy config
-└── src/trued/
-    ├── cli.py                 # Root Click group, privilege/user resolution, state check
-    ├── commands/              # Command orchestrators (init, apply, save, pull, cleanup)
-    ├── defaults/trued.toml    # Default manifest template
-    └── lib/                   # Silent core libraries (drift, fs, hooks, layout, manifest,
-                               # modules, packages, pacman, paths, runner, state, system, ui, units)
-```
-
-## Development & Testing
+Contributions are welcome. Run the test suite and strict type checker before opening a pull request:
 
 ```bash
-# Run test suite
-pytest
-
-# Verify package build & checks
-makepkg -sri
+uv run pytest
 ```
 
-## License
-
-[MIT](LICENSE) © 2026 Ziad Aboughaleb
+Licensed under the [MIT License](LICENSE).
