@@ -1,6 +1,6 @@
 # trued
 
-![Version](https://img.shields.io/badge/version-0.1.1-blue)
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Platform](https://img.shields.io/badge/platform-Arch%20Linux-1793d1)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.14-3776ab)
